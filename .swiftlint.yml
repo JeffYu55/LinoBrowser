@@ -1,0 +1,86 @@
+excluded:
+  - Pods
+  - Carthage
+  - .build
+  - DerivedData
+  - build
+  - Build
+  - "*.xcworkspace"
+  - "*.xcodeproj"
+  - fastlane/report.xml
+  - fastlane/Preview.html
+  - fastlane/screenshots
+  - fastlane/test_output
+
+opt_in_rules:
+  - empty_count
+  - force_unwrapping
+  - implicitly_unwrapped_optional
+  - weak_delegate
+
+# Disabled rules to avoid conflicts with SwiftFormat
+disabled_rules:
+  - trailing_comma # SwiftFormat handles this with --commas inline
+  - vertical_whitespace # SwiftFormat handles whitespace
+  - opening_brace # SwiftFormat handles brace style with --allman false
+  - statement_position # SwiftFormat handles statement positioning
+  - redundant_string_enum_value # Let SwiftFormat handle redundancy
+  - sorted_imports # SwiftFormat has this disabled
+
+# Rule configurations (keep length/complexity/style as warnings so lint stays non-blocking)
+line_length:
+  warning: 120
+  ignores_comments: true
+  ignores_urls: true
+
+file_length:
+  warning: 500
+  error: 10000
+
+function_body_length:
+  warning: 50
+  error: 1000
+
+type_body_length:
+  warning: 300
+  error: 5000
+
+cyclomatic_complexity:
+  warning: 10
+  error: 200
+
+identifier_name:
+  min_length:
+    warning: 2
+    error: 0
+  max_length:
+    warning: 60
+    error: 120
+
+large_tuple:
+  warning: 3
+  error: 10
+
+force_try:
+  severity: warning
+
+nesting:
+  type_level:
+    warning: 2
+    error: 10
+  function_level:
+    warning: 2
+    error: 10
+
+force_unwrapping:
+  severity: warning
+
+implicitly_unwrapped_optional:
+  severity: warning
+
+custom_rules:
+  no_print_statements:
+    name: "No Print Statements"
+    regex: "print\\("
+    message: "Use logger instead of print statements"
+    severity: warning
