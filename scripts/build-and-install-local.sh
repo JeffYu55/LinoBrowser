@@ -53,7 +53,17 @@ cp -f "$ROOT_DIR/lino/Resources/WebScripts/"*.js "$APP_RESOURCES/"
 cp -f "$ROOT_DIR/lino/Resources/AdBlock/"* "$APP_RESOURCES/"
 if [ -d "$ROOT_DIR/.build/release/swift-psl_PublicSuffixList.bundle" ]; then
   rm -rf "$APP_RESOURCES/swift-psl_PublicSuffixList.bundle"
-  cp -R "$ROOT_DIR/.build/release/swift-psl_PublicSuffixList.bundle" "$APP_RESOURCES/"
+  ditto "$ROOT_DIR/.build/release/swift-psl_PublicSuffixList.bundle" "$APP_RESOURCES/swift-psl_PublicSuffixList.bundle"
+fi
+if [ -d "$ROOT_DIR/.build/release/Sparkle.framework" ]; then
+  rm -rf "$APP/Contents/Frameworks/Sparkle.framework"
+  ditto "$ROOT_DIR/.build/release/Sparkle.framework" "$APP/Contents/Frameworks/Sparkle.framework"
+  rm -rf "$APP/Contents/Frameworks/Sparkle.framework/Headers" \
+         "$APP/Contents/Frameworks/Sparkle.framework/PrivateHeaders" \
+         "$APP/Contents/Frameworks/Sparkle.framework/Modules" \
+         "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/Headers" \
+         "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/PrivateHeaders" \
+         "$APP/Contents/Frameworks/Sparkle.framework/Versions/B/Modules"
 fi
 
 # Compile Localizable.xcstrings into en.lproj / zh-Hans.lproj binary .strings plists
@@ -105,6 +115,15 @@ fi
 echo "==> Applying ad-hoc code signatures..."
 codesign --force --sign - --timestamp=none "$APP/Contents/Helpers/lino-agent"
 codesign --force --sign - --timestamp=none "$APP/Contents/Resources/bin/sing-box"
+if [ -d "$APP/Contents/Frameworks/Sparkle.framework/Versions/B" ]; then
+  SPARKLE_B="$APP/Contents/Frameworks/Sparkle.framework/Versions/B"
+  for xpc in "$SPARKLE_B"/XPCServices/*.xpc; do
+    [ -d "$xpc" ] && codesign --force --sign - --timestamp=none "$xpc"
+  done
+  [ -d "$SPARKLE_B/Updater.app" ] && codesign --force --sign - --timestamp=none "$SPARKLE_B/Updater.app"
+  [ -f "$SPARKLE_B/Autoupdate" ] && codesign --force --sign - --timestamp=none "$SPARKLE_B/Autoupdate"
+  codesign --force --sign - --timestamp=none "$APP/Contents/Frameworks/Sparkle.framework"
+fi
 if [ -f "$APP/Contents/Frameworks/libLinoSpacesUI.dylib" ]; then
   codesign --force --sign - --timestamp=none "$APP/Contents/Frameworks/libLinoSpacesUI.dylib"
 fi

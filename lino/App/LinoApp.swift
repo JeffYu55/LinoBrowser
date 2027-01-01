@@ -16,6 +16,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     override init() {
+        SwiftPMBundleResourceRedirect.install()
         super.init()
         Self.shared = self
     }
@@ -417,6 +418,10 @@ enum SharedSettingsModelContainer {
 @main
 struct LinoApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) var appDelegate
+
+    init() {
+        SwiftPMBundleResourceRedirect.install()
+    }
 
     var body: some Scene {
         WindowGroup(id: "normal") {
