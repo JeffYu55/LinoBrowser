@@ -71,6 +71,13 @@ final class WindowServicesHost: ObservableObject {
     private var keyHandlerIDs: [UUID] = []
     private var isRegistered = false
 
+    /// Flushes any coalesced SwiftData saves when the app loses focus so tab state is never lost.
+    static func flushAllPendingSaves() {
+        for host in liveHosts.allObjects {
+            host.tabManager.flushDeferredSaveIfNeeded()
+        }
+    }
+
     /// Tears down every live WKWebView across windows so WebKit helpers exit with the app.
     static func teardownAllWindowsForTermination() {
         for host in liveHosts.allObjects {
@@ -88,6 +95,19 @@ final class WindowServicesHost: ObservableObject {
             return nil
         }
         return BrowserEngine.shared.makeProfile(identifier: container.id, isPrivate: false).dataStore
+    }
+
+    /// Unions currently visible/active Space IDs and active-download Space IDs across all open windows
+    /// so multi-window browsing never evicts another window's active Space profile or `sing-box` proxy.
+    static func liveProtectedSpaceIDs() -> Set<UUID> {
+        var ids: Set<UUID> = []
+        for host in liveHosts.allObjects {
+            if let activeID = host.tabManager.activeContainer?.id {
+                ids.insert(activeID)
+            }
+            ids.formUnion(host.downloadManager.activeDownloadSpaceIDs)
+        }
+        return ids
     }
 
     /// Reuses an existing persistent `ModelContainer` so private windows mirror Spaces without opening duplicate SQLite handles.
@@ -224,6 +244,13 @@ final class WindowServicesHost: ObservableObject {
         observe(.newSplitView) { [weak self] note in
             guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
             guard let activeTab = self.tabManager.activeTab else { return }
+            if let activeGroup = self.tabManager.activeSplitGroup, activeGroup.paneCount >= SplitViewGroup.maxPanes {
+                ToastManager.shared.show(
+                    L10n.string("Split View supports up to 4 panes"),
+                    icon: .system("rectangle.split.2x2")
+                )
+                return
+            }
             self.appState.presentSplitLauncher(anchorTabID: activeTab.id, axis: .horizontal)
         }
         observe(.focusAdjacentSplitPane) { [weak self] note in
@@ -236,11 +263,15 @@ final class WindowServicesHost: ObservableObject {
         }
         observe(.toggleSplitAxis) { [weak self] note in
             guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
-            self.tabManager.toggleActiveSplitAxis()
+            self.tabManager.cycleActiveSplitLayout()
         }
         observe(.unsplitActiveTab) { [weak self] note in
             guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
             self.tabManager.unsplitActiveTab()
+        }
+        observe(.unsplitAllSplitPanes) { [weak self] note in
+            guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
+            self.tabManager.unsplitAllActive()
         }
         observe(.closeActiveTab) { [weak self] note in
             guard let self, note.object as? NSWindow === windowProvider() ?? NSApp.keyWindow else { return }
@@ -446,7 +477,8 @@ final class WindowServicesHost: ObservableObject {
             keyModifierListener.removeKeyDownHandler(id)
         }
         keyHandlerIDs.removeAll()
-        tabManager.teardownAllLiveWebViews()
+        keyModifierListener.stop()
+        downloadManager.shutdown()
         if privacyMode.isPrivate {
             for container in tabManager.fetchContainers() {
                 BrowserEngine.shared.releasePrivateProfile(identifier: container.id)
@@ -455,6 +487,7 @@ final class WindowServicesHost: ObservableObject {
                 }
             }
         }
+        tabManager.shutdown()
     }
 
     func wrapWithEnvironment<Content: View>(

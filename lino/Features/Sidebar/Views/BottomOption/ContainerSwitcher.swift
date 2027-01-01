@@ -2,22 +2,6 @@ import AppKit
 import SwiftData
 import SwiftUI
 
-private struct ContainerItemFramePreferenceKey: PreferenceKey {
-    static var defaultValue: [UUID: CGRect] = [:]
-
-    static func reduce(value: inout [UUID: CGRect], nextValue: () -> [UUID: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, new in new })
-    }
-}
-
-private struct ContainerContentWidthPreferenceKey: PreferenceKey {
-    static var defaultValue: CGFloat = 0
-
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-        value = max(value, nextValue())
-    }
-}
-
 private final class ContainerSwitcherController: ObservableObject {
     weak var targetWindow: NSWindow?
     weak var switcherView: NSView?
@@ -100,6 +84,28 @@ struct ContainerSwitcher: View {
         ContainerSwitcherBody.openTabCount(in: container)
     }
 
+    static func analyticalContentWidth(count: Int) -> CGFloat {
+        ContainerSwitcherBody.analyticalContentWidth(count: count)
+    }
+
+    static func analyticalSlotFrame(at index: Int) -> CGRect {
+        ContainerSwitcherBody.analyticalSlotFrame(at: index)
+    }
+
+    static func visibleSlotIndices(
+        totalCount: Int,
+        viewportWidth: CGFloat,
+        scrollOffset: CGFloat,
+        overscan: Int = 6
+    ) -> Range<Int> {
+        ContainerSwitcherBody.visibleSlotIndices(
+            totalCount: totalCount,
+            viewportWidth: viewportWidth,
+            scrollOffset: scrollOffset,
+            overscan: overscan
+        )
+    }
+
     static func targetReorderDestination(
         draggedID: UUID,
         orderedIDs: [UUID],
@@ -150,6 +156,7 @@ private struct IsolatedContainerSwitcherWrapper: View {
     let onContainerSelected: (TabContainer) -> Void
 
     @State private var activeContainerID: UUID?
+    @State private var rawContainers: [TabContainer]
 
     init(
         allowsReordering: Bool,
@@ -160,6 +167,7 @@ private struct IsolatedContainerSwitcherWrapper: View {
         self.services = services
         self.onContainerSelected = onContainerSelected
         _activeContainerID = State(initialValue: services.tabManager.activeContainer?.id)
+        _rawContainers = State(initialValue: services.tabManager.orderedContainers)
     }
 
     var body: some View {
@@ -168,12 +176,16 @@ private struct IsolatedContainerSwitcherWrapper: View {
             tabManager: services.tabManager,
             resolveDialogManager: { services.dialogManager },
             activeContainerID: activeContainerID,
+            rawContainers: rawContainers,
             onContainerSelected: onContainerSelected
         )
         .onReceive(services.tabManager.$activeContainer.map(\.?.id).removeDuplicates()) { nextID in
             if activeContainerID != nextID {
                 activeContainerID = nextID
             }
+        }
+        .onReceive(services.tabManager.$orderedContainers) { nextContainers in
+            rawContainers = nextContainers
         }
     }
 }
@@ -191,6 +203,7 @@ private struct StandaloneContainerSwitcherWrapper: View {
             tabManager: tabManager,
             resolveDialogManager: { self.dialogManager },
             activeContainerID: tabManager.activeContainer?.id,
+            rawContainers: tabManager.orderedContainers,
             onContainerSelected: onContainerSelected
         )
     }
@@ -205,34 +218,66 @@ private struct ContainerSwitcherBody: View {
     }
 
     private static let coordinateSpaceName = "ContainerSwitcherViewport"
-    private static let contentCoordinateSpaceName = "ContainerSwitcherContent"
     private static let tooltipFont = NSFont.systemFont(ofSize: 11, weight: .medium)
     private static let dragActivationThreshold: CGFloat = 4
     private static let itemSpacing: CGFloat = 2
+    private static let virtualizationThreshold = 24
+    private static let virtualizationOverscan = 6
     private static let edgeAutoScrollInset: CGFloat = 20
     private static let edgeAutoScrollStep: CGFloat = 4
+
+    private static var slotSize: CGFloat {
+        ContainerConstants.UI.normalButtonWidth
+    }
+
+    private static var slotStride: CGFloat {
+        slotSize + itemSpacing
+    }
+
+    static func analyticalContentWidth(count: Int) -> CGFloat {
+        guard count > 0 else { return 0 }
+        return CGFloat(count) * slotSize + CGFloat(count - 1) * itemSpacing
+    }
+
+    static func analyticalSlotFrame(at index: Int) -> CGRect {
+        CGRect(x: CGFloat(index) * slotStride, y: 0, width: slotSize, height: slotSize)
+    }
+
+    static func visibleSlotIndices(
+        totalCount: Int,
+        viewportWidth: CGFloat,
+        scrollOffset: CGFloat,
+        overscan: Int = virtualizationOverscan
+    ) -> Range<Int> {
+        guard totalCount > 0 else { return 0..<0 }
+        if totalCount <= virtualizationThreshold || viewportWidth <= 0 {
+            return 0..<totalCount
+        }
+        let stride = max(1, slotStride)
+        let clampedOffset = max(0, scrollOffset)
+        let first = max(0, min(totalCount - 1, Int(floor(clampedOffset / stride)) - overscan))
+        let last = max(first, min(totalCount - 1, Int(ceil((clampedOffset + viewportWidth) / stride)) + overscan))
+        return first..<(last + 1)
+    }
 
     var allowsReordering: Bool = true
     let tabManager: TabManager
     let resolveDialogManager: () -> DialogManager
     let activeContainerID: UUID?
+    let rawContainers: [TabContainer]
     let onContainerSelected: (TabContainer) -> Void
 
     @Environment(\.theme) private var theme
     @Environment(\.window) private var window: NSWindow?
     @Environment(\.windowServices) private var windowServices
     @EnvironmentObject var privacyMode: PrivacyMode
-    var _rawContainers = Query<TabContainer, [TabContainer]>(sort: \TabContainer.createdAt, order: .forward)
-    var rawContainers: [TabContainer] { _rawContainers.wrappedValue }
 
     @State private var spaceOrder: [UUID] = SettingsStore.shared.spaceOrder
     @State private var draftSpaceOrder: [UUID]?
     @State private var hoveredContainer: UUID?
     @State private var isSwitcherHovered = false
     @State private var viewportWidth: CGFloat = 0
-    @State private var contentWidth: CGFloat = 0
     @State private var scrollOffset: CGFloat = 0
-    @State private var itemFrames: [UUID: CGRect] = [:]
     @State private var pendingRevealContainerID: UUID?
     @State private var userScrolledAwayFromActive = false
 
@@ -245,6 +290,10 @@ private struct ContainerSwitcherBody: View {
 
     private var effectiveSpaceOrder: [UUID] {
         draftSpaceOrder ?? spaceOrder
+    }
+
+    private var contentWidth: CGFloat {
+        Self.analyticalContentWidth(count: rawContainers.count)
     }
 
     private var maxScrollOffset: CGFloat {
@@ -263,36 +312,47 @@ private struct ContainerSwitcherBody: View {
         canScroll ? -scrollOffset : max(0, (width - contentWidth) / 2)
     }
 
-    private func viewportFrame(for containerID: UUID) -> CGRect? {
-        guard let contentFrame = itemFrames[containerID] else { return nil }
-        return contentFrame.offsetBy(dx: contentOriginX, dy: 0)
+    private func viewportFrame(for containerID: UUID, in orderedContainers: [TabContainer]) -> CGRect? {
+        guard let idx = orderedContainers.firstIndex(where: { $0.id == containerID }) else { return nil }
+        return Self.analyticalSlotFrame(at: idx).offsetBy(dx: contentOriginX, dy: 0)
+    }
+
+    private func renderedIndices(for orderedContainers: [TabContainer], viewportWidth: CGFloat) -> [Int] {
+        let range = Self.visibleSlotIndices(
+            totalCount: orderedContainers.count,
+            viewportWidth: viewportWidth,
+            scrollOffset: scrollOffset
+        )
+        var indices = Array(range)
+        if case .reordering(let draggedID) = dragMode,
+           let draggedIdx = orderedContainers.firstIndex(where: { $0.id == draggedID }),
+           !range.contains(draggedIdx)
+        {
+            indices.append(draggedIdx)
+        }
+        return indices
     }
 
     var body: some View {
         let orderedContainers = SettingsStore.sortedContainers(rawContainers, order: effectiveSpaceOrder)
+        let totalContentWidth = Self.analyticalContentWidth(count: orderedContainers.count)
 
         GeometryReader { geometry in
             let currentViewportWidth = geometry.size.width
+            let activeIndices = renderedIndices(for: orderedContainers, viewportWidth: currentViewportWidth)
 
             ZStack(alignment: .leading) {
-                HStack(alignment: .center, spacing: Self.itemSpacing) {
-                    ForEach(orderedContainers, id: \.id) { container in
-                        containerButton(for: container, orderedContainers: orderedContainers)
+                ZStack(alignment: .leading) {
+                    ForEach(activeIndices, id: \.self) { idx in
+                        let container = orderedContainers[idx]
+                        containerButton(for: container, index: idx, orderedContainers: orderedContainers)
+                            .offset(x: CGFloat(idx) * Self.slotStride)
                     }
                 }
-                .fixedSize(horizontal: true, vertical: false)
-                .coordinateSpace(name: Self.contentCoordinateSpaceName)
-                .background(
-                    GeometryReader { contentGeo in
-                        Color.clear.preference(
-                            key: ContainerContentWidthPreferenceKey.self,
-                            value: contentGeo.size.width
-                        )
-                    }
-                )
+                .frame(width: totalContentWidth, height: Self.slotSize, alignment: .leading)
                 .offset(x: contentOriginX(for: currentViewportWidth))
             }
-            .frame(width: currentViewportWidth, height: ContainerConstants.UI.normalButtonWidth, alignment: .leading)
+            .frame(width: currentViewportWidth, height: Self.slotSize, alignment: .leading)
             .clipped()
             .mask(scrollEdgeMask)
             .contentShape(Rectangle())
@@ -303,12 +363,16 @@ private struct ContainerSwitcherBody: View {
                 controller.targetWindow = windowServices?.window ?? window
                 userScrolledAwayFromActive = false
                 pendingRevealContainerID = activeContainerID
-                flushPendingReveal(animated: false)
+                flushPendingReveal(in: orderedContainers, animated: false)
             }
             .onChange(of: currentViewportWidth) { _, newWidth in
                 viewportWidth = newWidth
                 clampScrollOffset()
-                requestRevealActiveIfTracking(animated: false)
+                requestRevealActiveIfTracking(in: orderedContainers, animated: false)
+            }
+            .onChange(of: orderedContainers.count) { _, _ in
+                clampScrollOffset()
+                requestRevealActiveIfTracking(in: orderedContainers, animated: false)
             }
             .onChange(of: window) { _, newWindow in
                 controller.targetWindow = windowServices?.window ?? newWindow
@@ -317,21 +381,12 @@ private struct ContainerSwitcherBody: View {
                 controller.stopAll()
             }
         }
-        .frame(height: ContainerConstants.UI.normalButtonWidth)
+        .frame(height: Self.slotSize)
         .background(
             ContainerSwitcherAnchorView { view in
                 controller.switcherView = view
             }
         )
-        .onPreferenceChange(ContainerContentWidthPreferenceKey.self) { newWidth in
-            contentWidth = newWidth
-            clampScrollOffset()
-            requestRevealActiveIfTracking(animated: false)
-        }
-        .onPreferenceChange(ContainerItemFramePreferenceKey.self) { frames in
-            itemFrames = frames
-            flushPendingReveal(animated: false)
-        }
         .onHover { hovering in
             isSwitcherHovered = hovering
             if hovering {
@@ -349,7 +404,7 @@ private struct ContainerSwitcherBody: View {
         .onChange(of: activeContainerID) { _, activeID in
             userScrolledAwayFromActive = false
             pendingRevealContainerID = activeID
-            flushPendingReveal(animated: true)
+            flushPendingReveal(in: orderedContainers, animated: true)
         }
         .onChange(of: isGestureActive) { wasActive, isActive in
             if wasActive, !isActive, dragMode != .none {
@@ -378,21 +433,24 @@ private struct ContainerSwitcherBody: View {
     // MARK: - Container Button
 
     @ViewBuilder
-    private func containerButton(for container: TabContainer, orderedContainers: [TabContainer]) -> some View {
+    private func containerButton(
+        for container: TabContainer,
+        index: Int,
+        orderedContainers: [TabContainer]
+    ) -> some View {
         let isActive = activeContainerID == container.id
         let isHovered = hoveredContainer == container.id && dragMode == .none
         let isDraggingThis = dragMode == .reordering(container.id)
         let fontSize: CGFloat = container.emoji == ContainerConstants.defaultEmoji ? 24 : 12
-        let dragOffsetX = visualDragOffsetX(for: container.id)
+        let dragOffsetX = visualDragOffsetX(for: container.id, index: index)
 
-        // Outer slot remains stationary so GeometryReader always measures the true un-offset slot frame.
         ZStack {
             Text(container.emoji)
                 .font(.system(size: fontSize))
                 .foregroundColor(container.emoji == ContainerConstants.defaultEmoji ? .primary : .secondary)
                 .frame(
-                    width: ContainerConstants.UI.normalButtonWidth,
-                    height: ContainerConstants.UI.normalButtonWidth
+                    width: Self.slotSize,
+                    height: Self.slotSize
                 )
                 .grayscale(!isActive && !isHovered && !isDraggingThis ? 0.5 : 0)
                 .opacity(isDraggingThis ? 0.95 : (!isActive ? 0.55 : 1))
@@ -415,14 +473,6 @@ private struct ContainerSwitcherBody: View {
                 .offset(x: dragOffsetX)
         }
         .contentShape(RoundedRectangle(cornerRadius: 8))
-        .background(
-            GeometryReader { slotGeo in
-                Color.clear.preference(
-                    key: ContainerItemFramePreferenceKey.self,
-                    value: [container.id: slotGeo.frame(in: .named(Self.contentCoordinateSpaceName))]
-                )
-            }
-        )
         .zIndex(isDraggingThis ? 10 : 0)
         .animation(.easeOut(duration: 0.15), value: isActive || isHovered)
         .accessibilityElement(children: .combine)
@@ -495,10 +545,11 @@ private struct ContainerSwitcherBody: View {
     private func hoverTooltipOverlay(orderedContainers: [TabContainer]) -> some View {
         if dragMode == .none,
            let hoveredID = hoveredContainer,
-           let container = orderedContainers.first(where: { $0.id == hoveredID }),
-           let frame = viewportFrame(for: hoveredID),
-           !container.name.isEmpty
+           let hoveredIdx = orderedContainers.firstIndex(where: { $0.id == hoveredID })
         {
+            let container = orderedContainers[hoveredIdx]
+            let frame = Self.analyticalSlotFrame(at: hoveredIdx).offsetBy(dx: contentOriginX, dy: 0)
+            if !container.name.isEmpty {
             let maxPillWidth = max(64, viewportWidth)
             let textWidth = ceil((container.name as NSString).size(withAttributes: [.font: Self.tooltipFont]).width)
             let pillWidth = min(maxPillWidth, max(32, textWidth + 18))
@@ -551,6 +602,7 @@ private struct ContainerSwitcherBody: View {
                         .combined(with: .offset(y: 2))
                 )
             )
+            }
         }
     }
 
@@ -647,7 +699,7 @@ private struct ContainerSwitcherBody: View {
             if allowsReordering, isCommandPressed, !privacyMode.isPrivate, orderedContainers.count > 1 {
                 dragMode = .reordering(container.id)
                 draftSpaceOrder = orderedContainers.map(\.id)
-                let startCenter = viewportFrame(for: container.id)?.midX ?? value.startLocation.x
+                let startCenter = viewportFrame(for: container.id, in: orderedContainers)?.midX ?? value.startLocation.x
                 dragPointerOffsetFromCenter = startCenter - value.startLocation.x
                 dragPointerX = value.location.x
             } else if canScroll {
@@ -709,11 +761,11 @@ private struct ContainerSwitcherBody: View {
         dragMode = .none
     }
 
-    private func visualDragOffsetX(for containerID: UUID) -> CGFloat {
+    private func visualDragOffsetX(for containerID: UUID, index: Int) -> CGFloat {
         guard dragMode == .reordering(containerID),
-              let pointerX = dragPointerX,
-              let slotFrame = viewportFrame(for: containerID)
+              let pointerX = dragPointerX
         else { return 0 }
+        let slotFrame = Self.analyticalSlotFrame(at: index).offsetBy(dx: contentOriginX, dy: 0)
         let desiredCenterX = pointerX + dragPointerOffsetFromCenter
         return desiredCenterX - slotFrame.midX
     }
@@ -771,12 +823,18 @@ private struct ContainerSwitcherBody: View {
     ) {
         let currentOrder = effectiveSpaceOrder
         let ordered = SettingsStore.sortedContainers(rawContainers, order: currentOrder)
+        let orderedIDs = ordered.map(\.id)
+        var analyticalFrames: [UUID: CGRect] = [:]
+        analyticalFrames.reserveCapacity(orderedIDs.count)
+        for (idx, id) in orderedIDs.enumerated() {
+            analyticalFrames[id] = Self.analyticalSlotFrame(at: idx)
+        }
         let effectiveOriginX = originX ?? contentOriginX
         let desiredContentCenterX = pointerX + dragPointerOffsetFromCenter - effectiveOriginX
         guard let targetID = Self.targetReorderDestination(
             draggedID: draggedID,
-            orderedIDs: ordered.map(\.id),
-            slotFrames: itemFrames,
+            orderedIDs: orderedIDs,
+            slotFrames: analyticalFrames,
             desiredCenterX: desiredContentCenterX
         ) else { return }
 
@@ -848,19 +906,24 @@ private struct ContainerSwitcherBody: View {
         }
     }
 
-    private func requestRevealActiveIfTracking(animated: Bool) {
+    private func requestRevealActiveIfTracking(in orderedContainers: [TabContainer], animated: Bool) {
         guard !userScrolledAwayFromActive, dragMode == .none,
               let activeID = activeContainerID
         else { return }
         pendingRevealContainerID = activeID
-        flushPendingReveal(animated: animated, clearPending: false)
+        flushPendingReveal(in: orderedContainers, animated: animated, clearPending: false)
     }
 
-    private func flushPendingReveal(animated: Bool, clearPending: Bool = true) {
+    private func flushPendingReveal(
+        in orderedContainers: [TabContainer],
+        animated: Bool,
+        clearPending: Bool = true
+    ) {
         guard let targetID = pendingRevealContainerID,
               viewportWidth > 0,
-              let contentFrame = itemFrames[targetID]
+              let targetIdx = orderedContainers.firstIndex(where: { $0.id == targetID })
         else { return }
+        let contentFrame = Self.analyticalSlotFrame(at: targetIdx)
 
         if canScroll {
             let padding: CGFloat = 6

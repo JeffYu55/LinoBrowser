@@ -2,7 +2,7 @@ import SwiftUI
 
 @MainActor
 class LauncherViewModel: ObservableObject {
-    let searchEngineService = SearchEngineService()
+    let searchEngineService = SearchEngineService.shared
 
     @Published var suggestions: [LauncherSuggestion] = []
     @Published var inlineCompletion: InlineCompletion?
@@ -236,6 +236,17 @@ class LauncherViewModel: ObservableObject {
         latestRemoteSuggestions = []
         hasUserMovedFocus = false
         currentText = ""
+    }
+
+    func detachDependencies() {
+        reset()
+        tabManager = nil
+        historyManager = nil
+        downloadManager = nil
+        appState = nil
+        privacyMode = nil
+        onSubmit = nil
+        onDismiss = nil
     }
 
     func defaultSuggestions() -> [LauncherSuggestion] {

@@ -734,7 +734,7 @@ enum AgentPasswordService {
 
     private static func containerMap(in tabManager: TabManager) -> [UUID: String] {
         var map: [UUID: String] = [:]
-        for c in tabManager.fetchContainers() {
+        for c in tabManager.containersForRead {
             map[c.id] = "\(c.emoji) \(c.name)"
         }
         return map

@@ -177,6 +177,22 @@
         }
       }
     },
+    "%lld bookmarks · %lld+ history": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld bookmarks · %lld+ history"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 书签 · %lld+ 历史"
+          }
+        }
+      }
+    },
     "%lld converted rules, %lld skipped": {
       "localizations": {
         "en": {
@@ -317,6 +333,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "%lld 个节点"
+          }
+        }
+      }
+    },
+    "%lld+ history found": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld+ history found"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "发现 %lld+ 条历史"
           }
         }
       }
@@ -952,6 +984,22 @@
         }
       }
     },
+    "Add Bottom": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Bottom"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加到底部"
+          }
+        }
+      }
+    },
     "Add Custom Engine": {
       "localizations": {
         "en": {
@@ -996,6 +1044,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "添加 HTTP / HTTPS"
+          }
+        }
+      }
+    },
+    "Add Left": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Left"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加到左侧"
           }
         }
       }
@@ -1080,6 +1144,22 @@
         }
       }
     },
+    "Add Right": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Right"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加到右侧"
+          }
+        }
+      }
+    },
     "Add SOCKS5": {
       "localizations": {
         "en": {
@@ -1112,6 +1192,22 @@
         }
       }
     },
+    "Add Split View": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Split View"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加分屏窗格"
+          }
+        }
+      }
+    },
     "Add Subscription": {
       "localizations": {
         "en": {
@@ -1124,6 +1220,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "添加订阅"
+          }
+        }
+      }
+    },
+    "Add Top": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Top"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加到顶部"
           }
         }
       }
@@ -1487,6 +1599,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "准备就绪，正在打开 Lino…"
+          }
+        }
+      }
+    },
+    "All spaces in this group will remain and return to Ungrouped.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All spaces in this group will remain and return to Ungrouped."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分组内的所有空间不会被删除，将自动回到未分组列表。"
           }
         }
       }
@@ -3235,6 +3363,22 @@
         }
       }
     },
+    "Choose a group name": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a group name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入分组名称"
+          }
+        }
+      }
+    },
     "Choose a name and icon": {
       "localizations": {
         "en": {
@@ -3555,6 +3699,22 @@
         }
       }
     },
+    "Clear Selection": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Clear Selection"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消多选"
+          }
+        }
+      }
+    },
     "Clear Shortcut": {
       "localizations": {
         "en": {
@@ -3727,6 +3887,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "关闭窗口"
+          }
+        }
+      }
+    },
+    "Collapse All Groups": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collapse All Groups"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "收起全部分组"
+          }
+        }
+      }
+    },
+    "Columns Layout": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Columns Layout"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "横向分列"
           }
         }
       }
@@ -6363,6 +6555,22 @@
         }
       }
     },
+    "Enter group name...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter group name..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "输入分组名称…"
+          }
+        }
+      }
+    },
     "Enter the server details or import a proxy link. Leave credentials empty if authentication is not required.": {
       "localizations": {
         "en": {
@@ -6491,6 +6699,22 @@
         }
       }
     },
+    "Equalize Pane Sizes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Equalize Pane Sizes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "均衡窗格比例"
+          }
+        }
+      }
+    },
     "Error": {
       "localizations": {
         "en": {
@@ -6545,6 +6769,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "出口落地节点（第 2 跳）"
+          }
+        }
+      }
+    },
+    "Expand All Groups": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expand All Groups"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "展开全部分组"
           }
         }
       }
@@ -7410,6 +7650,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "前往正在播放的标签页"
+          }
+        }
+      }
+    },
+    "Grid Layout": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Grid Layout"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网格布局"
+          }
+        }
+      }
+    },
+    "Group related workspaces into a collapsible second-level list.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Group related workspaces into a collapsible second-level list."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "将相关工作空间归类至可折叠的二级分组列表。"
+          }
+        }
+      }
+    },
+    "HTML Bookmarks": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTML Bookmarks"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HTML 书签"
           }
         }
       }
@@ -8388,6 +8676,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "从已安装浏览器导入"
+          }
+        }
+      }
+    },
+    "Import from file": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Import from file"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "从文件导入"
           }
         }
       }
@@ -10658,6 +10962,38 @@
         }
       }
     },
+    "Move Group Down": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Group Down"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下移分组"
+          }
+        }
+      }
+    },
+    "Move Group Up": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move Group Up"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上移分组"
+          }
+        }
+      }
+    },
     "Move Tab Left": {
       "localizations": {
         "en": {
@@ -10718,6 +11054,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "移至文件夹"
+          }
+        }
+      }
+    },
+    "Move to Group": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Move to Group"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "移动到分组"
           }
         }
       }
@@ -11074,6 +11426,38 @@
         }
       }
     },
+    "New Group": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Group"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新分组"
+          }
+        }
+      }
+    },
+    "New Group...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Group..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建分组…"
+          }
+        }
+      }
+    },
     "New HTTP / HTTPS Proxy...": {
       "localizations": {
         "en": {
@@ -11166,6 +11550,38 @@
           "stringUnit": {
             "state": "translated",
             "value": "新建 Space"
+          }
+        }
+      }
+    },
+    "New Space Group": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Space Group"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "新建空间分组"
+          }
+        }
+      }
+    },
+    "New Space in Group...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "New Space in Group..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在此分组新建空间…"
           }
         }
       }
@@ -11692,6 +12108,22 @@
         }
       }
     },
+    "No matching workspaces": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No matching workspaces"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到匹配的工作空间"
+          }
+        }
+      }
+    },
     "No nodes match your filter.": {
       "localizations": {
         "en": {
@@ -11865,6 +12297,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "未找到空间"
+          }
+        }
+      }
+    },
+    "No spaces in group": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No spaces in group"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分组内暂无空间"
           }
         }
       }
@@ -12999,6 +13447,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "密码库已锁定"
+          }
+        }
+      }
+    },
+    "Passwords CSV": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Passwords CSV"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "密码 CSV"
           }
         }
       }
@@ -15015,6 +15479,38 @@
         }
       }
     },
+    "Rename Group...": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename Group..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重命名分组…"
+          }
+        }
+      }
+    },
+    "Rename Space Group": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rename Space Group"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重命名空间分组"
+          }
+        }
+      }
+    },
     "Rename Subscription": {
       "localizations": {
         "en": {
@@ -15043,6 +15539,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "重新打开已关闭的标签页"
+          }
+        }
+      }
+    },
+    "Replace Pane": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Replace Pane"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "替换此窗格"
           }
         }
       }
@@ -15320,6 +15832,22 @@
         }
       }
     },
+    "Rotate Split Panes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rotate Split Panes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轮换分屏位置"
+          }
+        }
+      }
+    },
     "Route traffic through an Entry relay first, then exit from a Landing node (e.g. Subscription -> Residential SOCKS5).": {
       "localizations": {
         "en": {
@@ -15332,6 +15860,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "流量先经「入口前置」中转，再由「出口落地」访问目标网站（例如：机场节点 → 住宅 SOCKS5）。"
+          }
+        }
+      }
+    },
+    "Rows Layout": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rows Layout"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纵向分行"
           }
         }
       }
@@ -15990,6 +16534,22 @@
         }
       }
     },
+    "Search name or number": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Search name or number"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "搜索名称或编号"
+          }
+        }
+      }
+    },
     "Search on %@": {
       "localizations": {
         "en": {
@@ -16380,6 +16940,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "选择浏览器后，点击继续开始导入"
+          }
+        }
+      }
+    },
+    "Select up to 4 tabs to tile": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select up to 4 tabs to tile"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最多选择 4 个标签进行平铺"
           }
         }
       }
@@ -17138,6 +17714,22 @@
         }
       }
     },
+    "Space Group": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Space Group"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "空间分组"
+          }
+        }
+      }
+    },
     "Space Name": {
       "localizations": {
         "en": {
@@ -17234,6 +17826,22 @@
         }
       }
     },
+    "Spaces inside this group will stay assigned.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Spaces inside this group will stay assigned."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "该分组下的所有空间将保持归属不变。"
+          }
+        }
+      }
+    },
     "Spaces, content blocking, and quick launch": {
       "localizations": {
         "en": {
@@ -17262,6 +17870,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "底部分屏"
+          }
+        }
+      }
+    },
+    "Split Layout": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Split Layout"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分屏布局"
           }
         }
       }
@@ -17342,6 +17966,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "与当前标签上下分屏"
+          }
+        }
+      }
+    },
+    "Split View supports up to 4 panes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Split View supports up to 4 panes"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "分屏最多支持 4 个窗格"
           }
         }
       }
@@ -17662,6 +18302,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "休眠非活动标签页："
+          }
+        }
+      }
+    },
+    "Swap Pane": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Swap Pane"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "互换窗格"
           }
         }
       }
@@ -18530,6 +19186,54 @@
         }
       }
     },
+    "Tile %lld Tabs Horizontally": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tile %lld Tabs Horizontally"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "横向平铺 %lld 个标签"
+          }
+        }
+      }
+    },
+    "Tile %lld Tabs Vertically": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tile %lld Tabs Vertically"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纵向平铺 %lld 个标签"
+          }
+        }
+      }
+    },
+    "Tile %lld Tabs in Grid": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tile %lld Tabs in Grid"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "网格平铺 %lld 个标签"
+          }
+        }
+      }
+    },
     "Timezone": {
       "localizations": {
         "en": {
@@ -19027,6 +19731,54 @@
         }
       }
     },
+    "Ungroup \"%@\"?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ungroup \"%@\"?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "确定要解散“%@”吗？"
+          }
+        }
+      }
+    },
+    "Ungroup Spaces": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ungroup Spaces"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "解散分组"
+          }
+        }
+      }
+    },
+    "Ungrouped": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ungrouped"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未分组"
+          }
+        }
+      }
+    },
     "Unix Socket": {
       "localizations": {
         "en": {
@@ -19123,6 +19875,22 @@
         }
       }
     },
+    "Unsplit All": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unsplit All"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全部取消分屏"
+          }
+        }
+      }
+    },
     "Unsplit Tab": {
       "localizations": {
         "en": {
@@ -19151,6 +19919,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "上行 Mbps"
+          }
+        }
+      }
+    },
+    "Up to the 5,000 most recent history items are imported per browser to keep search fast.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Up to the 5,000 most recent history items are imported per browser to keep search fast."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为保持搜索流畅，每个浏览器最多导入最近 5,000 条历史记录。"
           }
         }
       }
@@ -19344,6 +20128,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "检查更新当前不可用"
+          }
+        }
+      }
+    },
+    "Update group name": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Update group name"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "修改分组名称"
           }
         }
       }
@@ -20110,6 +20910,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "工作区"
+          }
+        }
+      }
+    },
+    "Workspaces": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Workspaces"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "工作空间"
           }
         }
       }

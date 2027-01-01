@@ -548,7 +548,7 @@ final class AgentBrowserCoordinator {
         // Session info & cleanup
         case "session.info":
             let owned = store.ownedTabIDs(for: session.id).map { store.shortID(for: $0) }
-            let spaceName = session.spaceID.flatMap { id in tabManager.fetchContainers().first(where: { $0.id == id })?.name } ?? "(unbound)"
+            let spaceName = session.spaceID.flatMap { id in tabManager.containersForRead.first(where: { $0.id == id })?.name } ?? "(unbound)"
             return [
                 "client": session.displayLabel,
                 "space_id": session.spaceID?.uuidString ?? "",

@@ -1,9 +1,9 @@
 # Lino Browser 本地定制版技术文档
 
-本文档记录当前安装在 `/Applications/Lino.app` 的本地定制版 Lino Browser（源码位于 `/Users/jeff/Downloads/LinoBrowser-main`）的完整架构设计、底层原理、CLI 命令、UDS RPC 接口规范与编译运维流程。
+本文档记录当前安装在 `/Applications/Lino.app` 的本地定制版 Lino Browser（基于上游 `the-lino/LinoBrowser` **v1.8.1 (126)**，源码位于 `/Users/jeff/Documents/lino`）的完整架构设计、底层原理、CLI 命令、UDS RPC 接口规范与编译运维流程。
 
 > [!IMPORTANT]
-> 本定制版围绕三大核心目标构建：**全量 Space 与代理参数进程内热更新（零重启）**、**全后台静默运行（零抢焦点 / 窗口不置顶）**、**底层原生 AppKit `NSEvent` 键鼠模拟（`isTrusted === true` 且不占用系统物理鼠标）**。
+> 本定制版在完整吸收上游 v1.8.0–v1.8.1 核心演进（2–4 窗格嵌套分屏、AppKit 原生焦点与 `orderedContainers` 流畅度优化、Ora 风格 Warm-Tab 栈、长会话内存/续航治理、Sing-Box 防断流与非阻塞回收、源码构建版隐私/自动填充/AdBlock 脚本）的基础上，持续强化三大核心定制目标：**全量 Space 与代理参数进程内热更新（零重启）**、**全后台静默运行（零抢焦点 / 窗口不置顶）**、**底层原生 AppKit `NSEvent` 键鼠模拟（`isTrusted === true` 且不占用系统物理鼠标）**。
 
 ---
 
@@ -20,7 +20,7 @@
 | 数据库（SwiftData） | `~/Library/Application Support/Lino/LinoData.sqlite` | 存储所有 Space（`TabContainer`）、标签页、文件夹与历史记录 |
 | 本地加密密码库 | `~/Library/Application Support/Lino/passwords-vault.enc`（密钥 `.passwords-vault.key`） | `0600` 权限，`CryptoKit` `AES-GCM-256` 加密，按 Space 隔离且彻底免除 macOS 钥匙串弹窗 |
 | 偏好与环境存储 | `~/Library/Preferences/com.linobrowser.app.plist` | 存储各 Space 指纹环境、隐私、AdBlock 与代理节点 |
-| 一键编译部署脚本 | `scripts/build-and-install-local.sh` | 无 Xcode 环境下基于 SwiftPM 的自动备份、编译、签名与静默重启脚本 |
+| 一键编译部署脚本 | `scripts/build-and-install-local.sh` | 无 Xcode 环境下基于 SwiftPM 的自动备份、编译、WebScripts/AdBlock/多语言资源同步、签名与静默重启脚本 |
 
 ### 1.2 调用链路架构图
 
@@ -363,10 +363,12 @@ lino_rpc("space.close")
 
 ### 5.1 关键工程改造文件
 
-- `Package.swift`：SwiftPM 6.0 构建清单（Swift 5 语言模式），链接 `Sparkle`、`Inject`、`SafariConverterLib`、`FaviconFinder` 与静态库 `lino/Resources/lib/liblino_cable.a`。
+- `Package.swift`：SwiftPM 6.0 构建清单（Swift 5 语言模式），链接 `Sparkle`、`Inject`、`SafariConverterLib`（`>= 4.3.4`）、`FaviconFinder` 与静态库 `lino/Resources/lib/liblino_cable.a`。
 - **SwiftData 模型手动展开**（100% 兼容既有 `LinoData.sqlite`）：
-  - `TabContainer.swift`、`Tab.swift`、`Folder.swift`、`History.swift`、`Download.swift`：手动实现 `PersistentModel` + `Observable`，并在 `init` 中统一使用 `_$backingData.setValue(forKey:to:)` 初始化属性与关系数组。
-  - `lino/Core/Utilities/SwiftDataPredicates.swift`：手工构造 `Foundation.PredicateExpressions` 替代 `#Predicate` 宏。
+  - `TabContainer.swift`、`Tab.swift`（保留上游 `TabWeakRefs` 弱引用盒 + 后台 `retainedLiveTabs` 强引用防回收）、`Folder.swift`、`History.swift`、`Download.swift`：手动实现 `PersistentModel` + `Observable`，并在 `init` 中统一使用 `_$backingData.setValue(forKey:to:)` 初始化属性与关系数组。
+  - `lino/Core/Utilities/SwiftDataPredicates.swift`：手工构造 `Foundation.PredicateExpressions` 替代 `#Predicate` 宏（含 180 天历史自动清理 `historyOlderThan`）。
+- **热路径与资源同步保障**：
+  - `scripts/build-and-install-local.sh` 自动同步 `WebScripts/*.js`（含 `ddg-content-scope-fingerprint.js`、`duckduckgo-autofill.js`）、`AdBlock/*`（`extended-css.min.js`、`scriptlets.corelibs.json.gz`）、`Localizable.xcstrings` 编译生成的 `.lproj/Localizable.strings` 及 `Info.plist` 版本号。
 
 > [!WARNING]
 > 若后续新增或修改 SwiftData 模型类的 `init` 方法，务必使用 `_$backingData.setValue(forKey: \.prop, to: value)` 进行初始化（特别是 `[Tab]` / `[Folder]` 等一对多关系属性），不可在 `init` 中直接调用 `setValue(forKey:to:)`，否则 SwiftData 首次读取未落盘关系时会触发 Optional 强转崩溃。
@@ -376,7 +378,7 @@ lino_rpc("space.close")
 修改源码后，直接执行：
 
 ```bash
-/Users/jeff/Downloads/LinoBrowser-main/scripts/build-and-install-local.sh
+/Users/jeff/Documents/lino/scripts/build-and-install-local.sh
 ```
 
 ### 5.3 紧急回滚方法
@@ -389,8 +391,9 @@ pkill -TERM -x Lino || true
 sleep 1
 cp "$LATEST_BAK/Lino.orig" /Applications/Lino.app/Contents/MacOS/Lino
 cp "$LATEST_BAK/lino-agent.orig" /Applications/Lino.app/Contents/Helpers/lino-agent
+cp "$LATEST_BAK/Info.plist.orig" /Applications/Lino.app/Contents/Info.plist 2>/dev/null || true
 codesign --force --deep --sign - \
-  --entitlements /Users/jeff/Downloads/LinoBrowser-main/lino/Info/lino-unsigned.entitlements \
+  --entitlements /Users/jeff/Documents/lino/lino/Info/lino-unsigned.entitlements \
   /Applications/Lino.app
 open -g -a /Applications/Lino.app
 ```

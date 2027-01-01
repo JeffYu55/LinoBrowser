@@ -39,6 +39,15 @@ final class TabPasswordOverlayState: ObservableObject {
     @Published var passwordTriggerOverlayState: PasswordAutofillOverlayState?
 }
 
+/// Holds truly `weak` transient references outside SwiftData's persistent storage
+/// so closed windows never retain `TabManager`, `HistoryManager`, or `DownloadManager`.
+private final class TabWeakRefs {
+    weak var openerTab: Tab?
+    weak var historyManager: HistoryManager?
+    weak var downloadManager: DownloadManager?
+    weak var tabManager: TabManager?
+}
+
 // MARK: - Tab
 
 final class Tab: ObservableObject, Identifiable, PersistentModel, Observable {
@@ -228,15 +237,28 @@ final class Tab: ObservableObject, Identifiable, PersistentModel, Observable {
         return lhs.id.uuidString < rhs.id.uuidString
     }
 
+    private let weakRefs = TabWeakRefs()
     var isPlayingMedia: Bool = false
     var isPopupTab: Bool = false
-    weak var openerTab: Tab?
+    var openerTab: Tab? {
+        get { weakRefs.openerTab }
+        set { weakRefs.openerTab = newValue }
+    }
     var isLoading: Bool = false
     @Published var backgroundColor: Color = Color(nsColor: .windowBackgroundColor)
     private(set) var isDarkBackgroundColor: Bool = false
-    var historyManager: HistoryManager?
-    var downloadManager: DownloadManager?
-    var tabManager: TabManager?
+    var historyManager: HistoryManager? {
+        get { weakRefs.historyManager }
+        set { weakRefs.historyManager = newValue }
+    }
+    var downloadManager: DownloadManager? {
+        get { weakRefs.downloadManager }
+        set { weakRefs.downloadManager = newValue }
+    }
+    var tabManager: TabManager? {
+        get { weakRefs.tabManager }
+        set { weakRefs.tabManager = newValue }
+    }
     /// Strongly retains live `Tab` instances while they hold a live `BrowserPage` so SwiftData's
     /// weak uniquing table never deallocates a background Space's active tab after `modelContext.save()`.
     @MainActor private static var retainedLiveTabs: [UUID: Tab] = [:]
@@ -445,10 +467,13 @@ final class Tab: ObservableObject, Identifiable, PersistentModel, Observable {
             && preferredURL != lastRequestedFaviconURL
 
         // Fast path: same host with a known fresh local icon — skip SettingsStore & FileManager entirely.
-        if !domainChanged, !hasNewPreferredIcon, let localFile = faviconLocalFile,
-           !FaviconService.shared.isSavedFaviconStale(at: localFile)
-        {
-            return
+        var knownLocalFileStale: Bool?
+        if !domainChanged, !hasNewPreferredIcon, let localFile = faviconLocalFile {
+            let stale = FaviconService.shared.isSavedFaviconStale(at: localFile)
+            if !stale {
+                return
+            }
+            knownLocalFileStale = true
         }
 
         let effectivePrivate = isPrivate || container.isEphemeral
@@ -459,7 +484,16 @@ final class Tab: ObservableObject, Identifiable, PersistentModel, Observable {
         let filename = saveURL.lastPathComponent
         let isKnownOnDisk = !effectivePrivate
             && FaviconService.shared.isSavedFaviconKnownOnDisk(filename: filename, in: faviconDir)
-        let isStaleOnDisk = isKnownOnDisk && FaviconService.shared.isSavedFaviconStale(at: saveURL)
+        let isStaleOnDisk: Bool
+        if isKnownOnDisk {
+            if let knownLocalFileStale, saveURL == faviconLocalFile {
+                isStaleOnDisk = knownLocalFileStale
+            } else {
+                isStaleOnDisk = FaviconService.shared.isSavedFaviconStale(at: saveURL)
+            }
+        } else {
+            isStaleOnDisk = false
+        }
 
         if !domainChanged, faviconLocalFile != nil, !hasNewPreferredIcon, !isStaleOnDisk {
             return
@@ -1066,14 +1100,12 @@ final class Tab: ObservableObject, Identifiable, PersistentModel, Observable {
         let privacySettings = SettingsStore.shared.privacySettings(for: container.id)
         let effectivePrivate = isPrivate || container.isEphemeral || envSettings.isEphemeral
 
-        // Recreate WebView whenever ephemeral/private storage mode or native process-pool timezone override changed.
-        // Skip destructive teardown on passive background GeoIP refreshes (reloadAfterApplying == false) for active
-        // agent-controlled tabs so running automation scripts never lose live DOM state mid-flight.
+        // Recreate WebView whenever ephemeral/private storage mode changes, or when an explicit
+        // reload-triggering settings update changes the native process-pool timezone override.
+        // Passive background GeoIP / AdBlock refreshes (`reloadAfterApplying == false`) must never
+        // destroy a live WebView and wipe out in-progress page or agent interactions.
         let desiredTimeZoneOverride = BrowserEngine.normalizedTimeZoneOverride(envSettings.effectiveTimezone)
-        let needsPrivateRebuild = (effectivePrivate != page.isPrivate)
-        let needsTimeZoneRebuild = (desiredTimeZoneOverride != page.processTimeZoneOverride)
-            && !(isAgentControlled && !reloadAfterApplying)
-        if needsPrivateRebuild || needsTimeZoneRebuild {
+        if effectivePrivate != page.isPrivate || (reloadAfterApplying && desiredTimeZoneOverride != page.processTimeZoneOverride) {
             self.isPrivate = effectivePrivate
             destroyWebView()
             restoreTransientState(
@@ -1099,7 +1131,8 @@ final class Tab: ObservableObject, Identifiable, PersistentModel, Observable {
         let privacyScripts = envSettings.isIsolationEnabled
             ? []
             : BrowserPrivacyService.privacyScripts(for: privacySettings)
-        let nativeTZ = BrowserEngine.shared.hasNativeTimeZoneOverride(for: envSettings.effectiveTimezone)
+        let nativeTZ = desiredTimeZoneOverride == page.processTimeZoneOverride
+            && BrowserEngine.shared.hasNativeTimeZoneOverride(for: envSettings.effectiveTimezone)
         let userScripts = LinoBrowserScripts.userScripts()
             + privacyScripts
             + BrowserEnvironmentScriptBuilder.userScripts(

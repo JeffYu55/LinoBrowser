@@ -969,6 +969,86 @@ final class SpaceEnvironmentAndProxyTests: XCTestCase {
         )
     }
 
+    @MainActor
+    func testSingBoxReclaimIdleInstancesEvictsAgedAndOverflowWhileProtectingActivePages() throws {
+        guard SingBoxManager.shared.binaryURL != nil else {
+            throw XCTSkip("sing-box binary not bundled in test host")
+        }
+        let spaceActive = UUID()
+        let spaceOldIdle = UUID()
+        let spaceRecentIdle = UUID()
+        let allSpaces = [spaceActive, spaceOldIdle, spaceRecentIdle]
+        let savedCap = SingBoxManager.shared.maxIdleInstances
+
+        let profileId = UUID()
+        let node = ProxyNode(name: "IdleTest", protocolType: .socks5, server: "127.0.0.1", port: 19099)
+        let savedProfile = SavedProxyProfile(id: profileId, name: "IdleProfile", primaryNode: node)
+        let binding: SpaceProxyBinding = .savedProxy(profileId)
+
+        let activeEngineProfile = BrowserEngine.shared.makeProfile(identifier: spaceActive, isPrivate: true)
+        let pageConfig = BrowserPageConfiguration.linoDefault(userScripts: [], privacySettings: SpacePrivacySettings())
+        let livePage: BrowserPage? = BrowserPage(profile: activeEngineProfile, configuration: pageConfig, delegate: nil)
+
+        defer {
+            livePage?.teardown()
+            SingBoxManager.shared.maxIdleInstances = savedCap
+            for id in allSpaces {
+                SingBoxManager.shared.stopInstance(for: id)
+                BrowserEngine.shared.releaseAllProfiles(for: id)
+            }
+        }
+
+        SingBoxManager.shared.maxIdleInstances = 10
+        for id in allSpaces {
+            XCTAssertNotNil(
+                SingBoxManager.shared.ensureProxyPort(for: id, binding: binding, savedProxies: [savedProfile])
+            )
+        }
+
+        let base: CFAbsoluteTime = 50_000
+        SingBoxManager.shared.touchInstance(for: spaceActive, now: base)
+        SingBoxManager.shared.touchInstance(for: spaceOldIdle, now: base + 1)
+        SingBoxManager.shared.touchInstance(for: spaceRecentIdle, now: base + 10)
+
+        // Overflow trim (`maxIdleKeep: 1`) must evict `spaceOldIdle` while sparing `spaceActive`
+        // (which holds a live BrowserPage even though its timestamp is oldest) and `spaceRecentIdle`.
+        let overflowEvicted = SingBoxManager.shared.reclaimIdleInstances(
+            minIdleSeconds: 1000,
+            maxIdleKeep: 1,
+            protectedSpaceIDs: [],
+            respectSpawnGrace: false,
+            now: base + 20
+        )
+        XCTAssertTrue(overflowEvicted.contains(spaceOldIdle))
+        XCTAssertFalse(SingBoxManager.shared.hasRunningInstance(for: spaceOldIdle))
+        XCTAssertTrue(SingBoxManager.shared.hasRunningInstance(for: spaceActive))
+        XCTAssertTrue(SingBoxManager.shared.hasRunningInstance(for: spaceRecentIdle))
+
+        // TTL sweep (`minIdleSeconds: 60`) evicts `spaceRecentIdle` once aged, while `spaceActive` stays alive.
+        let ttlEvicted = SingBoxManager.shared.reclaimIdleInstances(
+            minIdleSeconds: 60,
+            maxIdleKeep: 5,
+            protectedSpaceIDs: [],
+            respectSpawnGrace: false,
+            now: base + 100
+        )
+        XCTAssertTrue(ttlEvicted.contains(spaceRecentIdle))
+        XCTAssertFalse(SingBoxManager.shared.hasRunningInstance(for: spaceRecentIdle))
+        XCTAssertTrue(SingBoxManager.shared.hasRunningInstance(for: spaceActive))
+
+        // Once `livePage` tears down, `spaceActive` becomes idle and reclaimable.
+        livePage?.teardown()
+        let afterTeardown = SingBoxManager.shared.reclaimIdleInstances(
+            minIdleSeconds: 0,
+            maxIdleKeep: 0,
+            protectedSpaceIDs: [],
+            respectSpawnGrace: false,
+            now: base + 101
+        )
+        XCTAssertTrue(afterTeardown.contains(spaceActive))
+        XCTAssertFalse(SingBoxManager.shared.hasRunningInstance(for: spaceActive))
+    }
+
     func testSingBoxConfigUsesMixedInboundAndOmitsDetourForNonProxyRoutes() throws {
         let node = ProxyNode(name: "LA", protocolType: .vless, server: "1.2.3.4", port: 443, uuid: "u", tlsEnabled: true)
         let proxyData = try SingBoxConfigBuilder.buildConfigData(

@@ -215,6 +215,19 @@ enum SwiftDataPredicates {
         }
     }
 
+    static func historyOlderThan(_ cutoffDate: Date) -> Predicate<History> {
+        Predicate<History> { history in
+            PredicateExpressions.build_Comparison(
+                lhs: PredicateExpressions.build_KeyPath(
+                    root: PredicateExpressions.build_Arg(history),
+                    keyPath: \.lastAccessedAt
+                ),
+                rhs: PredicateExpressions.build_Arg(cutoffDate),
+                op: .lessThan
+            )
+        }
+    }
+
     static func persistentHistoryBefore(_ cutoffDate: Date) -> Predicate<DefaultHistoryTransaction> {
         Predicate<DefaultHistoryTransaction> { tx in
             PredicateExpressions.build_Comparison(

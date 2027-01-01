@@ -8,7 +8,7 @@ final class BrowserEngineProfile {
         case unset
         case system
         case direct
-        case localProxy(Int)
+        case localProxy(port: Int, excludedDomains: [String])
         case failClosed
     }
 
@@ -19,6 +19,7 @@ final class BrowserEngineProfile {
     private var lastAppliedCookiePolicy: CookiesPolicy?
     private let cookiePolicyLock = NSLock()
     private var lastAppliedProxyState: AppliedProxyState = .unset
+    private(set) var proxyConfigurationApplyCount: Int = 0
     private let proxyLock = NSLock()
     private var lastAppliedAcceptLanguages: String?
     private let acceptLangLock = NSLock()
@@ -45,7 +46,8 @@ final class BrowserEngineProfile {
                   spaceId == self.identifier
             else { return }
             if let port = note.userInfo?["port"] as? Int {
-                self.applyResolvedProxyState(.localProxy(port), forceApply: true)
+                let excluded = Self.currentExcludedDomains()
+                self.applyResolvedProxyState(.localProxy(port: port, excludedDomains: excluded), forceApply: true)
             } else {
                 self.applyResolvedProxyState(.failClosed, forceApply: true)
             }
@@ -110,6 +112,14 @@ final class BrowserEngineProfile {
         acceptLangLock.unlock()
     }
 
+    /// Marks the applied proxy configuration stale after an idle `sing-box` process is stopped
+    /// so the next navigation re-establishes and re-applies a live loopback proxy port.
+    func invalidateAppliedProxyState() {
+        proxyLock.lock()
+        lastAppliedProxyState = .unset
+        proxyLock.unlock()
+    }
+
     func canNavigateImmediately(
         for environmentSettings: SpaceEnvironmentSettings,
         privacySettings: SpacePrivacySettings
@@ -134,6 +144,13 @@ final class BrowserEngineProfile {
         let cookieApplied = lastAppliedCookiePolicy == privacySettings.cookiesPolicy
         cookiePolicyLock.unlock()
         return proxyApplied && cookieApplied
+    }
+
+    private static func currentExcludedDomains() -> [String] {
+        SingBoxConfigBuilder.webKitExcludedDomains(
+            bypassLocalNetworks: SettingsStore.shared.proxyBypassLocalNetworks,
+            bypassRules: SettingsStore.shared.proxyBypassRules
+        )
     }
 
     private func updateProxyStateIfNeeded(_ newState: AppliedProxyState) -> Bool {
@@ -161,14 +178,11 @@ final class BrowserEngineProfile {
         switch state {
         case .unset, .system, .direct:
             configurations = []
-        case .localProxy(let port):
+        case .localProxy(let port, let excludedDomains):
             if let nwPort = NWEndpoint.Port(rawValue: UInt16(clamping: port)) {
                 let endpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: nwPort)
                 var proxy = ProxyConfiguration(httpCONNECTProxy: endpoint)
-                proxy.excludedDomains = SingBoxConfigBuilder.webKitExcludedDomains(
-                    bypassLocalNetworks: SettingsStore.shared.proxyBypassLocalNetworks,
-                    bypassRules: SettingsStore.shared.proxyBypassRules
-                )
+                proxy.excludedDomains = excludedDomains
                 configurations = [proxy]
             } else {
                 let endpoint = NWEndpoint.hostPort(host: .ipv4(.loopback), port: NWEndpoint.Port(rawValue: 1)!)
@@ -179,7 +193,10 @@ final class BrowserEngineProfile {
             configurations = [ProxyConfiguration(httpCONNECTProxy: endpoint)]
         }
 
-        let apply = { [dataStore] in
+        let apply = { [weak self, dataStore] in
+            self?.proxyLock.lock()
+            self?.proxyConfigurationApplyCount += 1
+            self?.proxyLock.unlock()
             dataStore.proxyConfigurations = configurations
             completion?()
         }
@@ -213,7 +230,11 @@ final class BrowserEngineProfile {
             bypassLocalNetworks: bypassLocal,
             bypassRules: bypassRules
         ) {
-            applyResolvedProxyState(.localProxy(port), forceApply: true)
+            let excluded = SingBoxConfigBuilder.webKitExcludedDomains(
+                bypassLocalNetworks: bypassLocal,
+                bypassRules: bypassRules
+            )
+            applyResolvedProxyState(.localProxy(port: port, excludedDomains: excluded))
         } else {
             applyResolvedProxyState(.failClosed)
         }
@@ -250,6 +271,11 @@ final class BrowserEngineProfile {
         let bypassLocal = SettingsStore.shared.proxyBypassLocalNetworks
         let bypassRules = SettingsStore.shared.proxyBypassRules
 
+        let excludedDomains = SingBoxConfigBuilder.webKitExcludedDomains(
+            bypassLocalNetworks: bypassLocal,
+            bypassRules: bypassRules
+        )
+
         if let existingPort = SingBoxManager.shared.runningPortIfMatching(
             for: identifier,
             binding: binding,
@@ -258,7 +284,10 @@ final class BrowserEngineProfile {
             bypassLocalNetworks: bypassLocal,
             bypassRules: bypassRules
         ) {
-            applyResolvedProxyState(.localProxy(existingPort), forceApply: true, completion: finishWithTimezoneCheck)
+            applyResolvedProxyState(
+                .localProxy(port: existingPort, excludedDomains: excludedDomains),
+                completion: finishWithTimezoneCheck
+            )
             return
         }
 
@@ -276,7 +305,10 @@ final class BrowserEngineProfile {
                     return
                 }
                 if let port {
-                    self.applyResolvedProxyState(.localProxy(port), forceApply: true, completion: finishWithTimezoneCheck)
+                    self.applyResolvedProxyState(
+                        .localProxy(port: port, excludedDomains: excludedDomains),
+                        completion: finishWithTimezoneCheck
+                    )
                 } else {
                     self.applyResolvedProxyState(.failClosed, completion: finishWithTimezoneCheck)
                 }

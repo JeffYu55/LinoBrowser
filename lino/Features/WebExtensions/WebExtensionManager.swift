@@ -57,8 +57,11 @@ final class LinoExtensionTab: NSObject, WKWebExtensionTab {
 final class LinoExtensionWindow: NSObject, WKWebExtensionWindow {
     let spaceID: UUID
     let isPrivate: Bool
-    var tabList: [LinoExtensionTab] = []
+    var tabList: [LinoExtensionTab] = [] {
+        didSet { cachedLiveTabs = nil }
+    }
     weak var activeTabRef: LinoExtensionTab?
+    private var cachedLiveTabs: [any WKWebExtensionTab]?
 
     init(spaceID: UUID, isPrivate: Bool) {
         self.spaceID = spaceID
@@ -67,7 +70,18 @@ final class LinoExtensionWindow: NSObject, WKWebExtensionWindow {
     }
 
     func tabs(for context: WKWebExtensionContext) -> [any WKWebExtensionTab] {
-        tabList.filter { $0.webView != nil }
+        if let cached = cachedLiveTabs,
+           cached.count == tabList.count,
+           !tabList.contains(where: { $0.webView == nil })
+        {
+            return cached
+        }
+        if tabList.contains(where: { $0.webView == nil }) {
+            tabList.removeAll { $0.webView == nil }
+        }
+        let live: [any WKWebExtensionTab] = tabList
+        cachedLiveTabs = live
+        return live
     }
 
     func activeTab(for context: WKWebExtensionContext) -> (any WKWebExtensionTab)? {
@@ -210,19 +224,20 @@ final class WebExtensionManager: NSObject, WKWebExtensionControllerDelegate, Obs
         "\(spaceID.uuidString):\(isPrivate ? "private" : "persistent")"
     }
 
-    /// Returns a controller only if one already exists or the Space has at least one enabled extension,
-    /// avoiding WebKit extension overhead on Spaces with no active extensions.
+    /// Returns a controller for attaching to page `WKWebView`s only when the Space has at least one
+    /// enabled page-interacting extension, avoiding WebKit per-subresource extension IPC overhead on
+    /// Spaces with no extensions or only standalone popup extensions.
     func existingOrNeededController(
         for spaceID: UUID,
         dataStore: WKWebsiteDataStore? = nil,
         isPrivate: Bool = false
     ) -> WKWebExtensionController? {
+        guard store.hasPageInteractingExtensions(for: spaceID, isPrivate: isPrivate) else {
+            return nil
+        }
         let key = controllerKey(spaceID: spaceID, isPrivate: isPrivate)
         if let existing = controllersByKey[key] {
             return existing
-        }
-        guard store.hasEnabledExtensions(for: spaceID, isPrivate: isPrivate) else {
-            return nil
         }
         return controller(for: spaceID, dataStore: dataStore, isPrivate: isPrivate)
     }
@@ -312,6 +327,25 @@ final class WebExtensionManager: NSObject, WKWebExtensionControllerDelegate, Obs
     /// Unloads and discards the non-persistent extension controller for a Private Space when its window closes or unmirrors.
     func releasePrivateController(for spaceID: UUID) {
         teardownController(forKey: controllerKey(spaceID: spaceID, isPrivate: true))
+    }
+
+    /// Unloads and discards an idle persistent extension controller when its Space profile is evicted
+    /// and no page WebViews, popups, or options windows remain attached, preventing `defaultWebsiteDataStore`
+    /// from staying pinned in `com.apple.WebKit.Networking`.
+    func releaseIdlePersistentControllerIfUnused(for spaceID: UUID) {
+        let key = controllerKey(spaceID: spaceID, isPrivate: false)
+        guard controllersByKey[key] != nil,
+              activeControllerKey != key,
+              windowsByKey[key]?.tabList.contains(where: { $0.webView != nil }) != true
+        else {
+            return
+        }
+        if let contexts = contextsBySpaceAndID[key],
+           contexts.values.contains(where: { activeOptionsWindows["options-\($0.uniqueIdentifier)"] != nil })
+        {
+            return
+        }
+        teardownController(forKey: key)
     }
 
     /// Unloads and discards both persistent and private extension controllers for a deleted Space.

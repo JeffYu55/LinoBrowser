@@ -5,6 +5,7 @@ final class BrowserDownloadTask: NSObject, WKDownloadDelegate {
     let id = UUID()
     var originalURL: URL
     let preferredFilename: String?
+    let spaceID: UUID?
     var onDestinationRequest: ((URLResponse, String, @escaping (URL?) -> Void) -> Void)?
     var onRedirect: ((URL) -> Void)?
     var onFinish: (() -> Void)?
@@ -12,11 +13,12 @@ final class BrowserDownloadTask: NSObject, WKDownloadDelegate {
 
     private let download: WKDownload
 
-    init(download: WKDownload, originalURL: URL, preferredFilename: String? = nil) {
+    init(download: WKDownload, originalURL: URL, preferredFilename: String? = nil, spaceID: UUID? = nil) {
         self.download = download
         self.originalURL = originalURL
         let trimmed = preferredFilename?.trimmingCharacters(in: .whitespacesAndNewlines)
         self.preferredFilename = (trimmed?.isEmpty == false) ? trimmed : nil
+        self.spaceID = spaceID
         super.init()
         self.download.delegate = self
     }

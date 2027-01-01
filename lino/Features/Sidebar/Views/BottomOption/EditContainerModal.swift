@@ -10,18 +10,32 @@ struct EditContainerModal: View {
     @State private var name: String = ""
     @State private var emoji: String = ""
     @State private var isEmojiPickerOpen = false
+    @State private var groupSelection: SpaceGroupSelection = .ungrouped
+    @State private var newGroupName: String = ""
     @State private var environmentSettings: SpaceEnvironmentSettings = SpaceEnvironmentSettings()
+
+    private var dialogHeight: CGFloat {
+        let base = environmentSettings.isIsolationEnabled
+            ? ContainerConstants.UI.newContainerDialogHeight + 265
+            : ContainerConstants.UI.newContainerDialogHeight + 102
+        return base + (groupSelection == .createNew ? 38 : 0)
+    }
 
     var body: some View {
         LinoDialogCard(
             width: max(ContainerConstants.UI.newContainerDialogWidth, 440),
-            height: environmentSettings.isIsolationEnabled
-                ? ContainerConstants.UI.newContainerDialogHeight + 215
-                : ContainerConstants.UI.newContainerDialogHeight + 52
+            height: dialogHeight
         ) {
             VStack(alignment: .leading, spacing: 0) {
                 headerView
                 containerForm
+
+                SpaceGroupPickerSection(
+                    selection: $groupSelection,
+                    newGroupName: $newGroupName,
+                    onSubmit: saveContainer
+                )
+                .padding(.top, 10)
 
                 IsolatedEnvironmentSection(settings: $environmentSettings)
 
@@ -70,6 +84,11 @@ struct EditContainerModal: View {
     private func setupInitialValues() {
         name = container.name
         emoji = container.emoji
+        if let gid = SpaceGroupStore.shared.groupID(for: container.id) {
+            groupSelection = .existing(gid)
+        } else {
+            groupSelection = .ungrouped
+        }
         environmentSettings = SettingsStore.shared.environmentSettings(for: container.id)
     }
 
@@ -80,6 +99,11 @@ struct EditContainerModal: View {
         container.isEphemeral = environmentSettings.isEphemeral
         tabManager.renameContainer(container, name: name, emoji: finalEmoji)
         SettingsStore.shared.applyEnvironmentSettings(environmentSettings, for: container.id)
+        let targetGroupID = groupSelection.resolveTargetGroupID(newGroupName: newGroupName)
+        SpaceGroupStore.shared.assignSpace(container.id, to: targetGroupID)
+        if let targetGroupID {
+            SpaceGroupStore.shared.setExpanded(true, for: targetGroupID)
+        }
         dismiss()
     }
 }

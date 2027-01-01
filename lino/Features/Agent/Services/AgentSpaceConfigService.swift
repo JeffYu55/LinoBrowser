@@ -97,10 +97,13 @@ enum AgentSpaceConfigService {
             "show_in_private_mode": settings.showInPrivateMode(for: container.id)
         ]
 
+        let spaceGroup = SpaceGroupStore.shared.group(for: container.id)
         return [
             "id": container.id.uuidString,
             "name": container.name,
             "emoji": container.emoji,
+            "group": spaceGroup?.name ?? "",
+            "group_id": spaceGroup?.id.uuidString ?? "",
             "tabs": container.tabs.count,
             "active": isActive,
             "ephemeral": container.isEphemeral,
@@ -119,9 +122,10 @@ enum AgentSpaceConfigService {
             savedProxies: settings.savedProxies
         )
         let deviceLabel = MacDevicePreset.preset(withId: env.devicePresetId)?.displayName ?? env.devicePresetId
+        let groupLabel = SpaceGroupStore.shared.group(for: container.id)?.name ?? "ungrouped"
         let lines: [String] = [
             "Space: \(container.emoji) \(container.name) (id=\(container.id.uuidString))",
-            "  ephemeral=\(container.isEphemeral) | tabs=\(container.tabs.count) | active=\(tabManager.activeContainer?.id == container.id)",
+            "  group=\(groupLabel) | ephemeral=\(container.isEphemeral) | tabs=\(container.tabs.count) | active=\(tabManager.activeContainer?.id == container.id)",
             "  defaults: search=\(settings.defaultSearchEngineId(for: container.id) ?? "global") | ai=\(settings.defaultAIEngineId(for: container.id) ?? "global") | auto_clear=\(settings.autoClearTabsAfter(for: container.id).rawValue) | show_in_private=\(settings.showInPrivateMode(for: container.id))",
             "  environment: isolation=\(env.isIsolationEnabled) | device=\(env.devicePresetId) (\(deviceLabel)) | proxy=\(proxyName)",
             "  locale: timezone=\(env.timezoneMode.displayLabel) (effective=\(env.effectiveTimezone ?? "system")) | language=\(env.languageMode.displayLabel) (effective=\((env.effectiveLanguages ?? []).joined(separator: ",")))",
@@ -182,6 +186,20 @@ enum AgentSpaceConfigService {
         if let showPrivate = boolParam(params, keys: ["show_in_private_mode", "showInPrivateMode"]) {
             settings.setShowInPrivateMode(showPrivate, for: container.id)
             changedFields.append("show_in_private_mode")
+        }
+        if let rawGroup = rawOptionalStringParam(params, keys: ["group", "group_name", "group_id", "space_group"]) {
+            let trimmed = rawGroup.trimmingCharacters(in: .whitespacesAndNewlines)
+            if trimmed.isEmpty || trimmed.lowercased() == "none" || trimmed.lowercased() == "ungrouped" {
+                SpaceGroupStore.shared.assignSpace(container.id, to: nil)
+            } else if let gid = UUID(uuidString: trimmed),
+                      SpaceGroupStore.shared.group(withID: gid) != nil
+            {
+                SpaceGroupStore.shared.assignSpace(container.id, to: gid)
+            } else {
+                let group = SpaceGroupStore.shared.findOrCreateGroup(name: trimmed)
+                SpaceGroupStore.shared.assignSpace(container.id, to: group.id)
+            }
+            changedFields.append("group")
         }
 
         // 3. SpaceEnvironmentSettings
@@ -333,6 +351,7 @@ enum AgentSpaceConfigService {
 
         if modelMutated {
             try? tabManager.modelContext.save()
+            tabManager.refreshOrderedContainers(broadcast: !tabManager.isPrivateWindow, forcePublish: true)
             tabManager.objectWillChange.send()
         }
 

@@ -59,28 +59,42 @@ private struct NewContainerButtonBody: View {
     }
 }
 
-private struct NewContainerDialog: View {
+struct NewContainerDialog: View {
     let dismiss: () -> Void
 
     @State private var name = ""
     @State private var emoji: String
     @State private var isEmojiPickerOpen = false
+    @State private var groupSelection: SpaceGroupSelection
+    @State private var newGroupName = ""
     @State private var environmentSettings = SpaceEnvironmentSettings()
 
     @Environment(\.theme) private var theme
     @EnvironmentObject var tabManager: TabManager
 
-    init(initialEmoji: String = ContainerConstants.randomSpaceEmoji(), dismiss: @escaping () -> Void) {
+    init(
+        initialEmoji: String = ContainerConstants.randomSpaceEmoji(),
+        initialGroupID: UUID? = nil,
+        dismiss: @escaping () -> Void
+    ) {
         self.dismiss = dismiss
         _emoji = State(initialValue: initialEmoji)
+        _groupSelection = State(
+            initialValue: initialGroupID.map(SpaceGroupSelection.existing) ?? .ungrouped
+        )
+    }
+
+    private var dialogHeight: CGFloat {
+        let base = environmentSettings.isIsolationEnabled
+            ? ContainerConstants.UI.newContainerDialogHeight + 295
+            : ContainerConstants.UI.newContainerDialogHeight + 102
+        return base + (groupSelection == .createNew ? 38 : 0)
     }
 
     var body: some View {
         LinoDialogCard(
             width: max(ContainerConstants.UI.newContainerDialogWidth, 440),
-            height: environmentSettings.isIsolationEnabled
-                ? ContainerConstants.UI.newContainerDialogHeight + 245
-                : ContainerConstants.UI.newContainerDialogHeight + 52
+            height: dialogHeight
         ) {
             VStack(alignment: .leading, spacing: 16) {
                 // Icon
@@ -113,6 +127,13 @@ private struct NewContainerDialog: View {
                             .font(.system(size: 11))
                     }
                     .foregroundColor(theme.mutedForeground)
+
+                    SpaceGroupPickerSection(
+                        selection: $groupSelection,
+                        newGroupName: $newGroupName,
+                        onSubmit: createContainer
+                    )
+                    .padding(.top, 4)
 
                     IsolatedEnvironmentSection(settings: $environmentSettings)
                 }
@@ -149,6 +170,10 @@ private struct NewContainerDialog: View {
         {
             SettingsStore.shared.setEnvironmentSettings(environmentSettings, for: container.id)
             SettingsStore.shared.notifySpaceEnvironmentSettingsChanged(for: container.id)
+        }
+        if let targetGroupID = groupSelection.resolveTargetGroupID(newGroupName: newGroupName) {
+            SpaceGroupStore.shared.assignSpace(container.id, to: targetGroupID)
+            SpaceGroupStore.shared.setExpanded(true, for: targetGroupID)
         }
         dismiss()
     }

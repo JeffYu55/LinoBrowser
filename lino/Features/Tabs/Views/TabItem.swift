@@ -211,11 +211,7 @@ struct LocalFavIcon: View {
     }
 
     private var shouldRenderAsLightTemplate: Bool {
-        guard adaptDarkGlyphForDarkBackground else { return false }
-        if let localURL = faviconLocalFile, LocalFavIconCache.shared.object(forKey: localURL as NSURL) != nil {
-            return LocalFavIconCache.isDarkMonochrome(localURL)
-        }
-        return isDarkMonochrome
+        adaptDarkGlyphForDarkBackground && isDarkMonochrome
     }
 
     var body: some View {
@@ -242,9 +238,6 @@ struct LocalFavIcon: View {
                     .scaledToFit()
                     .frame(width: 16, height: 16)
                     .foregroundColor(textColor)
-                    .onAppear {
-                        loadFaviconIfNeeded(for: faviconLocalFile)
-                    }
             }
         }
         .onAppear {
@@ -388,6 +381,10 @@ struct TabItem: View, Equatable {
     var canSplitWithActive: Bool = false
     var onSplitWithActive: ((SplitViewAxis) -> Void)? = nil
     var onStartNewSplit: ((SplitViewAxis) -> Void)? = nil
+    var isMultiSelected: Bool = false
+    var multiSelectedCount: Int = 0
+    var onTileSelected: ((SplitLayoutPreset) -> Void)? = nil
+    var onClearMultiSelection: (() -> Void)? = nil
     @Environment(\.colorScheme) private var colorScheme
     let availableContainers: [TabContainer]
 
@@ -423,7 +420,11 @@ struct TabItem: View, Equatable {
         onCreateFolderWithTab: (() -> Void)? = nil,
         canSplitWithActive: Bool = false,
         onSplitWithActive: ((SplitViewAxis) -> Void)? = nil,
-        onStartNewSplit: ((SplitViewAxis) -> Void)? = nil
+        onStartNewSplit: ((SplitViewAxis) -> Void)? = nil,
+        isMultiSelected: Bool = false,
+        multiSelectedCount: Int = 0,
+        onTileSelected: ((SplitLayoutPreset) -> Void)? = nil,
+        onClearMultiSelection: (() -> Void)? = nil
     ) {
         self.tab = tab
         self.isSelected = isSelected
@@ -445,6 +446,10 @@ struct TabItem: View, Equatable {
         self.canSplitWithActive = canSplitWithActive
         self.onSplitWithActive = onSplitWithActive
         self.onStartNewSplit = onStartNewSplit
+        self.isMultiSelected = isMultiSelected
+        self.multiSelectedCount = multiSelectedCount
+        self.onTileSelected = onTileSelected
+        self.onClearMultiSelection = onClearMultiSelection
         self.tabID = tab.id
         self.tabTitleText = tab.title
         self.tabFavicon = tab.favicon
@@ -471,6 +476,8 @@ struct TabItem: View, Equatable {
             && lhs.pinnedFolders == rhs.pinnedFolders
             && lhs.currentFolderID == rhs.currentFolderID
             && lhs.canSplitWithActive == rhs.canSplitWithActive
+            && lhs.isMultiSelected == rhs.isMultiSelected
+            && lhs.multiSelectedCount == rhs.multiSelectedCount
     }
 
     var body: some View {
@@ -515,6 +522,15 @@ struct TabItem: View, Equatable {
                         theme.invertedSolidWindowBackgroundColor.opacity(0.22),
                         style: StrokeStyle(lineWidth: 1, dash: [4, 4])
                     )
+            } else if isMultiSelected {
+                RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    .stroke(
+                        isSelected
+                            ? Color.white.opacity(colorScheme == .dark ? 0.55 : 0.72)
+                            : theme.activeTabBackground.opacity(colorScheme == .dark ? 0.72 : 0.55),
+                        lineWidth: 1.25
+                    )
+                    .allowsHitTesting(false)
             } else if isAgentActive {
                 TabAgentRainbowShimmer(tabID: tab.id, isSelected: isSelected, cornerRadius: 10)
             }
@@ -549,6 +565,8 @@ struct TabItem: View, Equatable {
             return theme.activeTabBackground.opacity(0.1)
         } else if isSelected {
             return theme.activeTabBackground
+        } else if isMultiSelected {
+            return theme.activeTabBackground.opacity(colorScheme == .dark ? 0.28 : 0.16)
         } else if isHovering {
             if colorScheme == .dark {
                 return theme.activeTabBackground.opacity(0.3)
@@ -576,7 +594,53 @@ struct TabItem: View, Equatable {
 
     @ViewBuilder
     private var contextMenuItems: some View {
-        if canSplitWithActive, let onSplitWithActive {
+        if isMultiSelected, multiSelectedCount >= 2 {
+            if multiSelectedCount <= SplitViewGroup.maxPanes, let onTileSelected {
+                Button {
+                    onTileSelected(.horizontal)
+                } label: {
+                    Label(
+                        L10n.format("Tile %lld Tabs Horizontally", multiSelectedCount),
+                        systemImage: multiSelectedCount >= 3 ? "rectangle.split.3x1" : "rectangle.split.2x1"
+                    )
+                }
+
+                Button {
+                    onTileSelected(.vertical)
+                } label: {
+                    Label(
+                        L10n.format("Tile %lld Tabs Vertically", multiSelectedCount),
+                        systemImage: "rectangle.split.1x2"
+                    )
+                }
+
+                if multiSelectedCount >= 3 {
+                    Button {
+                        onTileSelected(.grid)
+                    } label: {
+                        Label(
+                            L10n.format("Tile %lld Tabs in Grid", multiSelectedCount),
+                            systemImage: "rectangle.split.2x2"
+                        )
+                    }
+                }
+            } else {
+                Button {} label: {
+                    Label(L10n.string("Select up to 4 tabs to tile"), systemImage: "rectangle.split.2x2")
+                }
+                .disabled(true)
+            }
+
+            if let onClearMultiSelection {
+                Button {
+                    onClearMultiSelection()
+                } label: {
+                    Label(L10n.string("Clear Selection"), systemImage: "xmark.circle")
+                }
+            }
+
+            Divider()
+        } else if canSplitWithActive, let onSplitWithActive {
             Button {
                 onSplitWithActive(.horizontal)
             } label: {
@@ -687,13 +751,11 @@ struct TabItem: View, Equatable {
             Divider()
 
             Menu("Move to Container") {
-                ForEach(availableContainers) { container in
-                    if tab.container.id != container.id {
-                        Button(action: { onMoveToContainer(container) }) {
-                            Text(container.emoji.isEmpty ? container.name : "\(container.emoji) \(container.name)")
-                        }
-                    }
-                }
+                MoveToContainerMenuItems(
+                    currentContainerID: tab.container.id,
+                    availableContainers: availableContainers,
+                    onSelect: onMoveToContainer
+                )
             }
 
             Divider()
@@ -701,6 +763,81 @@ struct TabItem: View, Equatable {
 
         Button(role: .destructive, action: onClose) {
             Label("Close Tab", systemImage: "xmark")
+        }
+    }
+}
+
+/// Renders a flat list for small Space counts (<= 30) and switches to Recent Spaces + lazy
+/// chunked submenus when the user has hundreds of Spaces, avoiding 500+ NSMenuItem instantiation
+/// per tab row while keeping every Space reachable.
+struct MoveToContainerMenuItems: View {
+    static let flatMenuThreshold = 30
+    static let recentTopLimit = 12
+    static let submenuChunkSize = 40
+
+    let currentContainerID: UUID
+    let availableContainers: [TabContainer]
+    let onSelect: (TabContainer) -> Void
+
+    static func menuChunks(
+        for availableContainers: [TabContainer],
+        excluding currentContainerID: UUID
+    ) -> (flat: [TabContainer], recent: [TabContainer], ranges: [(label: String, items: [TabContainer])]) {
+        let candidates = availableContainers.filter { $0.id != currentContainerID }
+        guard candidates.count > flatMenuThreshold else {
+            return (candidates, [], [])
+        }
+
+        let recent = Array(
+            candidates
+                .sorted { $0.lastAccessedAt > $1.lastAccessedAt }
+                .prefix(recentTopLimit)
+        )
+
+        var ranges: [(label: String, items: [TabContainer])] = []
+        var start = 0
+        while start < candidates.count {
+            let end = min(candidates.count, start + submenuChunkSize)
+            let slice = Array(candidates[start..<end])
+            if let first = slice.first, let last = slice.last {
+                let label = "\(start + 1)–\(end): \(first.name) … \(last.name)"
+                ranges.append((label: label, items: slice))
+            }
+            start = end
+        }
+        return ([], recent, ranges)
+    }
+
+    private func containerLabel(_ container: TabContainer) -> String {
+        container.emoji.isEmpty ? container.name : "\(container.emoji) \(container.name)"
+    }
+
+    var body: some View {
+        let partitioned = Self.menuChunks(for: availableContainers, excluding: currentContainerID)
+        if !partitioned.flat.isEmpty {
+            ForEach(partitioned.flat) { container in
+                Button(action: { onSelect(container) }) {
+                    Text(containerLabel(container))
+                }
+            }
+        } else {
+            ForEach(partitioned.recent) { container in
+                Button(action: { onSelect(container) }) {
+                    Text(containerLabel(container))
+                }
+            }
+            if !partitioned.recent.isEmpty, !partitioned.ranges.isEmpty {
+                Divider()
+            }
+            ForEach(Array(partitioned.ranges.enumerated()), id: \.offset) { _, group in
+                Menu(group.label) {
+                    ForEach(group.items) { container in
+                        Button(action: { onSelect(container) }) {
+                            Text(containerLabel(container))
+                        }
+                    }
+                }
+            }
         }
     }
 }

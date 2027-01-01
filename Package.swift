@@ -12,7 +12,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/sparkle-project/Sparkle", from: "2.6.0"),
         .package(url: "https://github.com/krzysztofzablocki/Inject", from: "1.5.2"),
-        .package(url: "https://github.com/AdguardTeam/SafariConverterLib", from: "4.3.2"),
+        .package(url: "https://github.com/AdguardTeam/SafariConverterLib", from: "4.3.4"),
         .package(url: "https://github.com/will-lumley/FaviconFinder", from: "5.1.5"),
     ],
     targets: [

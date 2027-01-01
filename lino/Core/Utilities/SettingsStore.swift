@@ -279,10 +279,54 @@ class SettingsStore: ObservableObject {
         "settings.container.\(containerId.uuidString).showInPrivateMode"
     }
 
+    static let maxCachedContainerSettings = 128
+
     private let cacheLock = NSLock()
     private var privacySettingsCache: [UUID: SpacePrivacySettings] = [:]
+    private var privacyCacheOrder: [UUID] = []
     private var environmentSettingsCache: [UUID: SpaceEnvironmentSettings] = [:]
+    private var environmentCacheOrder: [UUID] = []
+    private var autoClearTabsCache: [UUID: AutoClearTabsAfter] = [:]
     private(set) var customSearchEnginesRevision: Int = 0
+
+    var cachedEnvironmentSettingsCount: Int {
+        cacheLock.lock()
+        let count = environmentSettingsCache.count
+        cacheLock.unlock()
+        return count
+    }
+
+    var cachedPrivacySettingsCount: Int {
+        cacheLock.lock()
+        let count = privacySettingsCache.count
+        cacheLock.unlock()
+        return count
+    }
+
+    private func touchBoundedCache<Value>(
+        id: UUID,
+        value: Value,
+        cache: inout [UUID: Value],
+        order: inout [UUID],
+        activeSpaces: Set<UUID>
+    ) {
+        cache[id] = value
+        if let idx = order.firstIndex(of: id) {
+            order.remove(at: idx)
+        }
+        order.append(id)
+        guard cache.count > Self.maxCachedContainerSettings else { return }
+        var idx = 0
+        while cache.count > Self.maxCachedContainerSettings, idx < order.count {
+            let candidate = order[idx]
+            if candidate == id || activeSpaces.contains(candidate) {
+                idx += 1
+                continue
+            }
+            order.remove(at: idx)
+            cache.removeValue(forKey: candidate)
+        }
+    }
 
     @Published var autoUpdateEnabled: Bool {
         didSet { defaults.set(autoUpdateEnabled, forKey: autoUpdateKey) }
@@ -486,6 +530,7 @@ class SettingsStore: ObservableObject {
 
     @Published var spaceOrder: [UUID] {
         didSet {
+            guard spaceOrder != oldValue else { return }
             defaults.set(spaceOrder.map(\.uuidString), forKey: spaceOrderKey)
         }
     }
@@ -736,7 +781,9 @@ class SettingsStore: ObservableObject {
     }
 
     func setDefaultSearchEngineId(_ id: String?, for containerId: UUID) {
-        defaults.set(id, forKey: keyForDefaultSearch(for: containerId))
+        let key = keyForDefaultSearch(for: containerId)
+        guard defaults.string(forKey: key) != id else { return }
+        defaults.set(id, forKey: key)
         objectWillChange.send()
     }
 
@@ -745,33 +792,63 @@ class SettingsStore: ObservableObject {
     }
 
     func setDefaultAIEngineId(_ id: String?, for containerId: UUID) {
-        defaults.set(id, forKey: keyForDefaultAI(for: containerId))
+        let key = keyForDefaultAI(for: containerId)
+        guard defaults.string(forKey: key) != id else { return }
+        defaults.set(id, forKey: key)
         objectWillChange.send()
     }
 
     func autoClearTabsAfter(for containerId: UUID) -> AutoClearTabsAfter {
+        cacheLock.lock()
+        if let cached = autoClearTabsCache[containerId] {
+            cacheLock.unlock()
+            return cached
+        }
+        cacheLock.unlock()
+
+        let resolved: AutoClearTabsAfter
         if let raw = defaults.string(forKey: keyForAutoClear(for: containerId)),
            let value = AutoClearTabsAfter(rawValue: raw)
         {
-            return value
+            resolved = value
+        } else {
+            resolved = .never
         }
-        return .never
+
+        cacheLock.lock()
+        if autoClearTabsCache.count >= Self.maxCachedContainerSettings {
+            autoClearTabsCache.removeAll(keepingCapacity: true)
+        }
+        autoClearTabsCache[containerId] = resolved
+        cacheLock.unlock()
+        return resolved
     }
 
     func setAutoClearTabsAfter(_ value: AutoClearTabsAfter, for containerId: UUID) {
-        defaults.set(value.rawValue, forKey: keyForAutoClear(for: containerId))
+        let previous = autoClearTabsAfter(for: containerId)
+        let key = keyForAutoClear(for: containerId)
+        guard previous != value || defaults.object(forKey: key) == nil else { return }
+        cacheLock.lock()
+        autoClearTabsCache[containerId] = value
+        cacheLock.unlock()
+        defaults.set(value.rawValue, forKey: key)
         objectWillChange.send()
     }
 
     private func invalidatePrivacyCache() {
         cacheLock.lock()
         privacySettingsCache.removeAll()
+        privacyCacheOrder.removeAll()
         cacheLock.unlock()
     }
 
     func privacySettings(for containerId: UUID) -> SpacePrivacySettings {
         cacheLock.lock()
         if let cached = privacySettingsCache[containerId] {
+            if let idx = privacyCacheOrder.firstIndex(of: containerId) {
+                privacyCacheOrder.remove(at: idx)
+            }
+            privacyCacheOrder.append(containerId)
             cacheLock.unlock()
             return cached
         }
@@ -779,18 +856,37 @@ class SettingsStore: ObservableObject {
 
         let resolved = Self.loadCodable(SpacePrivacySettings.self, key: keyForPrivacySettings(for: containerId))
             ?? legacyPrivacySettings
+        let activeSpaces = BrowserEngine.shared.spaceIDsWithActivePages()
 
         cacheLock.lock()
-        privacySettingsCache[containerId] = resolved
+        touchBoundedCache(
+            id: containerId,
+            value: resolved,
+            cache: &privacySettingsCache,
+            order: &privacyCacheOrder,
+            activeSpaces: activeSpaces
+        )
         cacheLock.unlock()
         return resolved
     }
 
     func setPrivacySettings(_ value: SpacePrivacySettings, for containerId: UUID) {
+        let key = keyForPrivacySettings(for: containerId)
+        let activeSpaces = BrowserEngine.shared.spaceIDsWithActivePages()
         cacheLock.lock()
-        privacySettingsCache[containerId] = value
+        let previous = privacySettingsCache[containerId]
+        touchBoundedCache(
+            id: containerId,
+            value: value,
+            cache: &privacySettingsCache,
+            order: &privacyCacheOrder,
+            activeSpaces: activeSpaces
+        )
         cacheLock.unlock()
-        saveCodable(value, forKey: keyForPrivacySettings(for: containerId))
+        if previous == value, defaults.object(forKey: key) != nil {
+            return
+        }
+        saveCodable(value, forKey: key)
         objectWillChange.send()
     }
 
@@ -820,6 +916,10 @@ class SettingsStore: ObservableObject {
     func environmentSettings(for containerId: UUID) -> SpaceEnvironmentSettings {
         cacheLock.lock()
         if let cached = environmentSettingsCache[containerId] {
+            if let idx = environmentCacheOrder.firstIndex(of: containerId) {
+                environmentCacheOrder.remove(at: idx)
+            }
+            environmentCacheOrder.append(containerId)
             cacheLock.unlock()
             return cached
         }
@@ -827,18 +927,37 @@ class SettingsStore: ObservableObject {
 
         let resolved = Self.loadCodable(SpaceEnvironmentSettings.self, key: keyForEnvironmentSettings(for: containerId))
             ?? SpaceEnvironmentSettings.defaultSettings(for: containerId)
+        let activeSpaces = BrowserEngine.shared.spaceIDsWithActivePages()
 
         cacheLock.lock()
-        environmentSettingsCache[containerId] = resolved
+        touchBoundedCache(
+            id: containerId,
+            value: resolved,
+            cache: &environmentSettingsCache,
+            order: &environmentCacheOrder,
+            activeSpaces: activeSpaces
+        )
         cacheLock.unlock()
         return resolved
     }
 
     func setEnvironmentSettings(_ value: SpaceEnvironmentSettings, for containerId: UUID) {
+        let key = keyForEnvironmentSettings(for: containerId)
+        let activeSpaces = BrowserEngine.shared.spaceIDsWithActivePages()
         cacheLock.lock()
-        environmentSettingsCache[containerId] = value
+        let previous = environmentSettingsCache[containerId]
+        touchBoundedCache(
+            id: containerId,
+            value: value,
+            cache: &environmentSettingsCache,
+            order: &environmentCacheOrder,
+            activeSpaces: activeSpaces
+        )
         cacheLock.unlock()
-        saveCodable(value, forKey: keyForEnvironmentSettings(for: containerId))
+        if previous == value, defaults.object(forKey: key) != nil {
+            return
+        }
+        saveCodable(value, forKey: key)
         objectWillChange.send()
     }
 
@@ -847,7 +966,9 @@ class SettingsStore: ObservableObject {
     }
 
     func setShowInPrivateMode(_ enabled: Bool, for containerId: UUID) {
-        defaults.set(enabled, forKey: keyForShowInPrivateMode(for: containerId))
+        let key = keyForShowInPrivateMode(for: containerId)
+        guard defaults.bool(forKey: key) != enabled || defaults.object(forKey: key) == nil else { return }
+        defaults.set(enabled, forKey: key)
         objectWillChange.send()
         NotificationCenter.default.post(
             name: .privateSpaceVisibilityDidChange,
@@ -1087,7 +1208,10 @@ class SettingsStore: ObservableObject {
     func removeContainerSettings(for containerId: UUID) {
         cacheLock.lock()
         privacySettingsCache.removeValue(forKey: containerId)
+        privacyCacheOrder.removeAll { $0 == containerId }
         environmentSettingsCache.removeValue(forKey: containerId)
+        environmentCacheOrder.removeAll { $0 == containerId }
+        autoClearTabsCache.removeValue(forKey: containerId)
         cacheLock.unlock()
         defaults.removeObject(forKey: keyForDefaultSearch(for: containerId))
         defaults.removeObject(forKey: keyForDefaultAI(for: containerId))
@@ -1128,7 +1252,10 @@ class SettingsStore: ObservableObject {
             cacheLock.lock()
             for id in removedIDs {
                 privacySettingsCache.removeValue(forKey: id)
+                privacyCacheOrder.removeAll { $0 == id }
                 environmentSettingsCache.removeValue(forKey: id)
+                environmentCacheOrder.removeAll { $0 == id }
+                autoClearTabsCache.removeValue(forKey: id)
             }
             cacheLock.unlock()
         }
@@ -1295,23 +1422,30 @@ class SettingsStore: ObservableObject {
     // MARK: - Space Ordering
 
     static func sortedContainers(_ containers: [TabContainer], order: [UUID]) -> [TabContainer] {
-        guard !order.isEmpty else {
-            return containers.sorted { lhs, rhs in
-                if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
-                return lhs.id.uuidString < rhs.id.uuidString
+        guard containers.count > 1 else { return containers }
+
+        var indexByID: [UUID: Int] = [:]
+        if !order.isEmpty {
+            indexByID.reserveCapacity(order.count)
+            for (idx, id) in order.enumerated() where indexByID[id] == nil {
+                indexByID[id] = idx
             }
         }
 
-        var indexByID: [UUID: Int] = [:]
-        indexByID.reserveCapacity(order.count)
-        for (idx, id) in order.enumerated() where indexByID[id] == nil {
-            indexByID[id] = idx
+        // Decorate-sort-undecorate: read SwiftData `id` / `createdAt` once per model
+        // instead of O(N log N) dynamic casts inside the sort comparator.
+        var decorated: [(container: TabContainer, orderIndex: Int?, createdAt: Date, idString: String)] = []
+        decorated.reserveCapacity(containers.count)
+        for container in containers {
+            let id = container.id
+            let orderIdx = indexByID[id]
+            let createdAt = orderIdx == nil ? container.createdAt : .distantPast
+            let idString = orderIdx == nil ? id.uuidString : ""
+            decorated.append((container, orderIdx, createdAt, idString))
         }
 
-        return containers.sorted { lhs, rhs in
-            let leftIndex = indexByID[lhs.id]
-            let rightIndex = indexByID[rhs.id]
-            switch (leftIndex, rightIndex) {
+        decorated.sort { lhs, rhs in
+            switch (lhs.orderIndex, rhs.orderIndex) {
             case (let l?, let r?):
                 return l < r
             case (_?, nil):
@@ -1320,9 +1454,10 @@ class SettingsStore: ObservableObject {
                 return false
             case (nil, nil):
                 if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
-                return lhs.id.uuidString < rhs.id.uuidString
+                return lhs.idString < rhs.idString
             }
         }
+        return decorated.map(\.container)
     }
 
     func sortedContainers(_ containers: [TabContainer]) -> [TabContainer] {

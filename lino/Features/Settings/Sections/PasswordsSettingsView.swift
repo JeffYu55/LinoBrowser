@@ -341,7 +341,7 @@ struct PasswordsSettingsView: View {
 
                     if selectedProvider.usesBuiltInVault, !containers.isEmpty {
                         if !isUnlocked, containers.count > 1 {
-                            spaceFilterMenu
+                            spaceFilterMenu(height: 28)
                         }
 
                         LinoButton(
@@ -417,7 +417,7 @@ struct PasswordsSettingsView: View {
                             height: 30
                         )
 
-                        spaceFilterMenu
+                        spaceFilterMenu()
                     }
 
                     if filteredEntries.isEmpty {
@@ -466,7 +466,7 @@ struct PasswordsSettingsView: View {
         .frame(maxWidth: .infinity, minHeight: 220, alignment: .center)
     }
 
-    private var spaceFilterMenu: some View {
+    private func spaceFilterMenu(height: CGFloat = 30) -> some View {
         Menu {
             Button {
                 spaceFilter = .all
@@ -504,12 +504,12 @@ struct PasswordsSettingsView: View {
                     .foregroundStyle(theme.mutedForeground)
             }
             .padding(.horizontal, 10)
-            .frame(height: 30)
+            .frame(height: height)
             .background(
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous)
                     .fill(theme.mutedBackground.opacity(0.8))
             )
-            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .contentShape(ConditionallyConcentricRectangle(cornerRadius: 8, style: .continuous))
         }
         .menuStyle(.button)
         .buttonStyle(.plain)

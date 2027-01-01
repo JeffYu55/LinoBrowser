@@ -30,12 +30,21 @@ struct ExtensionsHubSettingsView: View {
     }
 
     var body: some View {
+        let sortedContainers = containers
+        let resolvedActiveSpace: TabContainer? = {
+            if let selectedSpaceID, let match = sortedContainers.first(where: { $0.id == selectedSpaceID }) {
+                return match
+            }
+            return sortedContainers.first
+        }()
+        let resolvedActiveSpaceID = resolvedActiveSpace?.id
+
         HStack(spacing: 0) {
-            // Left rail matching SpacesSettingsView
+            // Left rail matching SpacesSettingsView (LazyVStack + precomputed selection avoids O(N^2 log N) sorts)
             ScrollView {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(containers) { container in
-                        let isSelected = selectedSubtab == .extensions && activeSpace?.id == container.id
+                LazyVStack(alignment: .leading, spacing: 3) {
+                    ForEach(sortedContainers) { container in
+                        let isSelected = selectedSubtab == .extensions && resolvedActiveSpaceID == container.id
                         ExtensionsRailItem(
                             emoji: container.emoji,
                             systemImage: nil,
@@ -78,7 +87,7 @@ struct ExtensionsHubSettingsView: View {
             Group {
                 switch selectedSubtab {
                 case .extensions:
-                    WebExtensionsSpaceDetailView(container: activeSpace)
+                    WebExtensionsSpaceDetailView(container: resolvedActiveSpace)
                 case .userscripts:
                     UserscriptsSettingsView()
                 }

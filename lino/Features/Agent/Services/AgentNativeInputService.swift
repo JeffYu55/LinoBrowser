@@ -60,6 +60,7 @@ final class AgentNativeInputService {
     ) async throws -> CGPoint? {
         let op = (step["op"] as? String) ?? ""
         page.setBackgroundSuspensionDisabled(true)
+        page.receivesPointerEvents = true
         let webView = page.agentWebView
 
         switch op {
@@ -213,8 +214,16 @@ final class AgentNativeInputService {
     /// never intercepting user clicks) so WebKit keeps a live compositor surface and never suspends.
     func ensureBackgroundHosted(_ page: BrowserPage) {
         page.setBackgroundSuspensionDisabled(true)
+        page.receivesPointerEvents = true
         let webView = page.agentWebView
+        if webView.isHidden,
+           let host = webView.superview as? BrowserPageHostView,
+           host.hostedContentView !== webView
+        {
+            host.detach(contentView: webView)
+        }
         guard webView.window == nil else { return }
+        webView.isHidden = false
         _ = ensureOpaqueBackgroundWindow(for: webView)
     }
 
@@ -235,9 +244,18 @@ final class AgentNativeInputService {
         _ webView: WKWebView,
         operation: (NSWindow) async throws -> T
     ) async rethrows -> T {
+        // If this tab was parked in BrowserPageHostView's warm hidden stack, detach it into our
+        // opaque offscreen host window so AppKit/WebKit deliver genuine pointer & keyboard events.
+        if webView.isHidden,
+           let host = webView.superview as? BrowserPageHostView,
+           host.hostedContentView !== webView
+        {
+            host.detach(contentView: webView)
+        }
         if let existingWindow = webView.window {
             return try await operation(existingWindow)
         }
+        webView.isHidden = false
         let host = ensureOpaqueBackgroundWindow(for: webView)
         return try await operation(host)
     }

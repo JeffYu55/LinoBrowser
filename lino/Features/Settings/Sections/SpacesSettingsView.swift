@@ -31,14 +31,18 @@ struct SpacesSettingsView: View {
     }
 
     var body: some View {
+        let sortedContainers = containers
+        let resolvedSelected = sortedContainers.first { $0.id == selectedContainerId } ?? sortedContainers.first
+        let resolvedSelectedID = resolvedSelected?.id
+
         HStack(spacing: 0) {
-            // Left spaces switcher
+            // Left spaces switcher (LazyVStack + precomputed selection avoids O(N^2 log N) sorts across 500+ Spaces)
             ScrollView {
-                VStack(alignment: .leading, spacing: 3) {
-                    ForEach(containers) { container in
+                LazyVStack(alignment: .leading, spacing: 3) {
+                    ForEach(sortedContainers) { container in
                         SpacePickerSidebarItem(
                             container: container,
-                            isSelected: selectedContainer?.id == container.id
+                            isSelected: resolvedSelectedID == container.id
                         ) {
                             withAnimation(.easeOut(duration: 0.14)) {
                                 selectedContainerId = container.id
@@ -57,7 +61,7 @@ struct SpacesSettingsView: View {
             // Right details
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    if let container = selectedContainer {
+                    if let container = resolvedSelected {
                         SettingsCard(header: "Defaults") {
                             SettingsRow(title: "Search Engine") {
                                 Picker(

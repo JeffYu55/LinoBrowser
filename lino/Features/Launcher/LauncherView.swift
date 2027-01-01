@@ -14,7 +14,7 @@ struct LauncherView: View {
     @State private var input = ""
     @State private var isVisible = false
     @State private var isDismissing = false
-    @FocusState private var isTextFieldFocused: Bool
+    @State private var isTextFieldFocused = false
     @State private var match: LauncherMatch?
     @State private var mouseHasMoved = false
     @State private var mouseMonitor: Any?
@@ -22,8 +22,9 @@ struct LauncherView: View {
     var clearOverlay: Bool? = false
 
     /// Home page embeds an always-on search box (`clearOverlay: true`).
-    /// That instance must not be driven by the modal `showLauncher` flag.
+    /// That instance must not be driven by the modal `showLauncher` flag or play the modal entrance spring.
     private var isEmbeddedHomeLauncher: Bool { clearOverlay == true }
+    private var isPresented: Bool { isEmbeddedHomeLauncher || isVisible }
 
     private var splitLauncherAxis: SplitViewAxis? {
         guard case let .splitView(_, axis) = appState.launcherTargetMode else { return nil }
@@ -136,8 +137,8 @@ struct LauncherView: View {
                 }
                 .ignoresSafeArea()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .opacity(isVisible ? 1.0 : 0.0)
-                .animation(.easeOut(duration: 0.18), value: isVisible)
+                .opacity(isPresented ? 1.0 : 0.0)
+                .animation(isEmbeddedHomeLauncher ? nil : .easeOut(duration: 0.18), value: isPresented)
                 .allowsHitTesting(true)
             }
 
@@ -149,6 +150,15 @@ struct LauncherView: View {
                 splitTargetAxis: isEmbeddedHomeLauncher ? nil : splitLauncherAxis,
                 onTabPress: onTabPress,
                 onSubmit: onSubmit,
+                onCancel: {
+                    if isEmbeddedHomeLauncher {
+                        if isTextFieldFocused || !viewModel.suggestions.isEmpty || !input.isEmpty || match != nil {
+                            collapseEmbeddedLauncher()
+                        }
+                    } else if tabManager.activeTab != nil {
+                        dismissLauncher()
+                    }
+                },
                 viewModel: viewModel
             )
             .gradientAnimatingBorder(
@@ -156,14 +166,18 @@ struct LauncherView: View {
                 trigger: match != nil
             )
             .padding(.horizontal, 20)
-            .offset(y: isVisible ? 250 : 242)
+            .offset(y: isPresented ? 250 : 242)
             // Top anchor: suggestions land a frame after focus; a centered scale makes the top edge jump as height grows.
-            .scaleEffect(isVisible ? 1.0 : 0.96, anchor: .top)
-            .opacity(isVisible ? 1.0 : 0.0)
+            .scaleEffect(isPresented ? 1.0 : 0.96, anchor: .top)
+            .opacity(isPresented ? 1.0 : 0.0)
             .onAppear {
                 isDismissing = false
-                withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                if isEmbeddedHomeLauncher {
                     isVisible = true
+                } else {
+                    withAnimation(.spring(response: 0.24, dampingFraction: 0.86)) {
+                        isVisible = true
+                    }
                 }
                 // Modal launcher auto-focuses; home search stays collapsed until tapped.
                 if !isEmbeddedHomeLauncher {
@@ -185,7 +199,7 @@ struct LauncherView: View {
                     onDismiss: { dismissLauncher() },
                     splitTargetMode: isEmbeddedHomeLauncher ? .newTab : appState.launcherTargetMode
                 )
-                if isTextFieldFocused {
+                if isTextFieldFocused, viewModel.suggestions.isEmpty {
                     viewModel.currentText = input
                     viewModel.searchHandler(input)
                 }
@@ -204,7 +218,7 @@ struct LauncherView: View {
                     NSEvent.removeMonitor(monitor)
                     mouseMonitor = nil
                 }
-                viewModel.reset()
+                viewModel.detachDependencies()
                 input = ""
                 match = nil
                 isTextFieldFocused = false
@@ -229,8 +243,10 @@ struct LauncherView: View {
             }
             .onChange(of: isTextFieldFocused) { _, focused in
                 if focused {
-                    viewModel.currentText = input
-                    viewModel.searchHandler(input)
+                    if viewModel.suggestions.isEmpty || viewModel.currentText != input {
+                        viewModel.currentText = input
+                        viewModel.searchHandler(input)
+                    }
                 } else if isEmbeddedHomeLauncher {
                     viewModel.reset()
                 }

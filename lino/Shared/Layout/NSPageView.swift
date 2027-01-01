@@ -54,13 +54,7 @@ import SwiftUI
                 return contentView(object)
             }
             controller.idToObject = { [weak controller] id in
-                guard let controller else {
-                    return nil
-                }
-                return controller.pageObjects.first { page in
-                    let pageId = page[keyPath: idKeyPath]
-                    return pageId == id
-                }
+                controller?.object(forIdentifier: id)
             }
             controller.onContentPrepared = onContentPrepared
             controller.onSelectedIndexChanged = { index in
@@ -133,6 +127,23 @@ import SwiftUI
                 controller.updateSelectedIndex(targetIndex, animated: animated && !needsDataSourceReload)
             }
         }
+
+        public static func dismantleNSViewController(_ nsViewController: some NSViewController, coordinator: ()) {
+            guard let controller = nsViewController as? NSPageViewContainerController<T, V> else {
+                return
+            }
+            controller.delegate = nil
+            let activeSelected = controller.selectedViewController as? NSPageViewContentController<T, V>
+            controller.invalidateControllerCache()
+            activeSelected?.teardownHostingView()
+            controller.pageObjects.removeAll()
+            controller.arrangedObjects = []
+            controller.idFromObject = nil
+            controller.idToObject = nil
+            controller.objectToView = nil
+            controller.onSelectedIndexChanged = nil
+            controller.onContentPrepared = nil
+        }
     }
 
     /// A NSView to exposure the ``onStartLiveResize`` and ``onEndLiveResize`` event.
@@ -160,9 +171,22 @@ import SwiftUI
     }
 
     class NSPageViewContainerController<T, V: View>: NSPageController, NSPageControllerDelegate {
-        var pageObjects: [T] = []
+        /// Maximum mounted `NSHostingView` page controllers retained across Space switches
+        /// (active Space + immediate swipe neighbors) so hundreds of off-screen `ContainerView`s
+        /// never stay subscribed to `TabManager` broadcasts or leak SwiftUI AttributeGraph memory.
+        static var maxCachedControllers: Int { 3 }
 
-        var idFromObject: ((T) -> String)?
+        var pageObjects: [T] = [] {
+            didSet {
+                rebuildObjectIndex()
+            }
+        }
+
+        var idFromObject: ((T) -> String)? {
+            didSet {
+                rebuildObjectIndex()
+            }
+        }
         var idToObject: ((String) -> T?)?
         var objectToView: ((T) -> V)?
 
@@ -174,7 +198,79 @@ import SwiftUI
         var pendingSelectedIndex: Int?
         var pendingObjectsUpdate = false
         private var transitionGeneration: UInt64 = 0
+        private var objectIndexByID: [String: Int] = [:]
         private var cachedControllers: [NSPageController.ObjectIdentifier: NSPageViewContentController<T, V>] = [:]
+        private var controllerMRUOrder: [NSPageController.ObjectIdentifier] = []
+
+        var cachedControllerCount: Int {
+            cachedControllers.count
+        }
+
+        private func rebuildObjectIndex() {
+            guard let idFromObject, !pageObjects.isEmpty else {
+                objectIndexByID.removeAll(keepingCapacity: false)
+                return
+            }
+            var map: [String: Int] = [:]
+            map.reserveCapacity(pageObjects.count)
+            for (idx, obj) in pageObjects.enumerated() {
+                let id = idFromObject(obj)
+                if map[id] == nil {
+                    map[id] = idx
+                }
+            }
+            objectIndexByID = map
+        }
+
+        func object(forIdentifier id: String) -> T? {
+            if let idx = objectIndexByID[id], idx >= 0, idx < pageObjects.count {
+                return pageObjects[idx]
+            }
+            guard let idFromObject else { return nil }
+            return pageObjects.first { idFromObject($0) == id }
+        }
+
+        private func touchControllerMRU(_ identifier: NSPageController.ObjectIdentifier) {
+            if let idx = controllerMRUOrder.firstIndex(of: identifier) {
+                controllerMRUOrder.remove(at: idx)
+            }
+            controllerMRUOrder.append(identifier)
+        }
+
+        func trimCachedControllersIfNeeded() {
+            guard !isLiveTransitioning,
+                  cachedControllers.count > Self.maxCachedControllers
+            else {
+                return
+            }
+
+            var protectedIDs: Set<NSPageController.ObjectIdentifier> = []
+            if selectedIndex >= 0, selectedIndex < pageObjects.count, let idFromObject {
+                protectedIDs.insert(idFromObject(pageObjects[selectedIndex]))
+            }
+            if let selectedVC = selectedViewController as? NSPageViewContentController<T, V>,
+               let obj = selectedVC.object,
+               let idFromObject
+            {
+                protectedIDs.insert(idFromObject(obj))
+            }
+            for (id, vc) in cachedControllers where vc.isViewLoaded && vc.view.superview != nil && vc !== selectedViewController {
+                protectedIDs.insert(id)
+            }
+
+            var index = 0
+            while cachedControllers.count > Self.maxCachedControllers, index < controllerMRUOrder.count {
+                let candidateID = controllerMRUOrder[index]
+                if protectedIDs.contains(candidateID) {
+                    index += 1
+                    continue
+                }
+                controllerMRUOrder.remove(at: index)
+                if let evicted = cachedControllers.removeValue(forKey: candidateID) {
+                    evicted.teardownHostingView()
+                }
+            }
+        }
 
         func queuePendingSelectedIndex(_ index: Int) {
             pendingSelectedIndex = index
@@ -218,7 +314,13 @@ import SwiftUI
         }
 
         func invalidateControllerCache() {
+            let existing = Array(cachedControllers.values)
             cachedControllers.removeAll()
+            controllerMRUOrder.removeAll()
+            let currentSelected = selectedViewController as? NSPageViewContentController<T, V>
+            for controller in existing where controller !== currentSelected {
+                controller.teardownHostingView()
+            }
         }
 
         func updateDataSource() {
@@ -240,10 +342,12 @@ import SwiftUI
                     self.animator().selectedIndex = index
                 } completionHandler: {
                     self.completeTransition()
+                    self.trimCachedControllersIfNeeded()
                 }
             } else {
                 self.selectedIndex = index
                 self.completeTransition()
+                self.trimCachedControllersIfNeeded()
             }
         }
 
@@ -263,6 +367,7 @@ import SwiftUI
             viewControllerForIdentifier identifier: NSPageController.ObjectIdentifier
         ) -> NSViewController {
             if let existing = cachedControllers[identifier] {
+                touchControllerMRU(identifier)
                 return existing
             }
             let controller = NSPageViewContentController<T, V>()
@@ -272,6 +377,8 @@ import SwiftUI
                 onContentPrepared?(object)
             }
             cachedControllers[identifier] = controller
+            touchControllerMRU(identifier)
+            trimCachedControllersIfNeeded()
             return controller
         }
 
@@ -283,6 +390,7 @@ import SwiftUI
             isLiveTransitioning = false
             // AppKit requires completeTransition() here to swap selectedViewController to the new page.
             pageController.completeTransition()
+            trimCachedControllersIfNeeded()
 
             if pendingObjectsUpdate || pendingSelectedIndex != nil {
                 DispatchQueue.main.async { [weak self] in
@@ -345,6 +453,16 @@ import SwiftUI
                 hostingView.bottomAnchor.constraint(equalTo: self.view.bottomAnchor)
             ])
             self.hostingView = hostingView
+        }
+
+        func teardownHostingView() {
+            if let hostingView {
+                hostingView.rootView = AnyView(EmptyView())
+                hostingView.removeFromSuperview()
+                self.hostingView = nil
+            }
+            content = nil
+            object = nil
         }
     }
 #endif

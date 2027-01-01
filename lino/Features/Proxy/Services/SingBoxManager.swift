@@ -72,6 +72,12 @@ private final class BoundedStderrCapture {
 
 final class SingBoxManager {
     static let shared = SingBoxManager()
+    static let defaultIdleInstanceTTL: TimeInterval = 3 * 60
+    static let spawnProtectionGraceSeconds: TimeInterval = 30
+    static var defaultMaxIdleInstances: Int {
+        let gb = ProcessInfo.processInfo.physicalMemory / (1024 * 1024 * 1024)
+        return gb <= 8 ? 6 : 12
+    }
 
     private struct RunningInstance {
         let generation: UInt64
@@ -80,22 +86,27 @@ final class SingBoxManager {
         let configURL: URL
         let binding: SpaceProxyBinding
         let configFingerprint: Data
-        let savedProxies: [SavedProxyProfile]
-        let customNodes: [ProxyNode]
+        var savedProxies: [SavedProxyProfile]
+        var customNodes: [ProxyNode]
         let bypassLocalNetworks: Bool
         let bypassRules: [String]
         let physicalInterface: String?
         let stderrCapture: BoundedStderrCapture
+        var lastUsedAt: CFAbsoluteTime
     }
 
     private let lock = NSLock()
+    private let spawnLock = NSRecursiveLock()
     private var instances: [UUID: RunningInstance] = [:]
+    var maxIdleInstances: Int = SingBoxManager.defaultMaxIdleInstances
     private var nextGeneration: UInt64 = 1
     private var restartHistory: [UUID: [CFAbsoluteTime]] = [:]
     private var isTerminatingApp = false
     private var didCleanupOrphans = false
     private var cachedPhysicalInterface: String?
     private var lastNetworkPathSignature: String?
+    private var lastNetworkPathStatus: NWPath.Status?
+    private var networkReconcileWorkItem: DispatchWorkItem?
     private let spawnQueue = DispatchQueue(label: "com.linobrowser.singbox-spawn", qos: .userInitiated)
     private let pathMonitor = NWPathMonitor()
     private let pathMonitorQueue = DispatchQueue(label: "com.linobrowser.singbox-netmon", qos: .utility)
@@ -116,16 +127,39 @@ final class SingBoxManager {
         pathMonitor.pathUpdateHandler = { [weak self] path in
             guard let self else { return }
             let iface = self.activePhysicalInterface()
-            let ifaceNames = path.availableInterfaces.map(\.name).joined(separator: ",")
-            let signature = "\(path.status)|\(path.isExpensive)|\(path.isConstrained)|\(iface ?? "")|\(ifaceNames)"
+            // Ignore transient peer-to-peer / virtual interfaces (AirDrop awdl0, llw0, anpi*, ap*, bridge*)
+            // so routine Continuity/Wi-Fi handshakes never tear down all active proxy connections.
+            let ifaceNames = path.availableInterfaces
+                .filter { interface in
+                    guard interface.type != .loopback else { return false }
+                    let name = interface.name
+                    return !name.hasPrefix("awdl")
+                        && !name.hasPrefix("llw")
+                        && !name.hasPrefix("anpi")
+                        && !name.hasPrefix("ap")
+                        && !name.hasPrefix("bridge")
+                }
+                .map(\.name)
+                .sorted()
+                .joined(separator: ",")
+            let signature = "\(path.status)|\(iface ?? "")|\(ifaceNames)"
             self.lock.lock()
             self.cachedPhysicalInterface = iface
-            let changed = self.lastNetworkPathSignature != signature
+            let previousSignature = self.lastNetworkPathSignature
+            let previousStatus = self.lastNetworkPathStatus
             self.lastNetworkPathSignature = signature
+            self.lastNetworkPathStatus = path.status
             self.lock.unlock()
-            guard changed else { return }
-            self.reconcileRunningInstances(reason: "networkChanged")
-            DispatchQueue.main.async { SettingsStore.shared.scheduleSystemProxyGeoIPRefresh() }
+
+            // Seed initial state on startup without triggering spurious restarts or GeoIP probes.
+            guard let previousSignature, previousSignature != signature else { return }
+            guard path.status == .satisfied else { return }
+
+            let recoveredFromOffline = previousStatus != .satisfied
+            self.scheduleNetworkReconcile(
+                reason: recoveredFromOffline ? "networkRecovered" : "networkChanged",
+                forceFlushConnections: true
+            )
         }
         pathMonitor.start(queue: pathMonitorQueue)
         spawnQueue.async { [weak self] in
@@ -202,13 +236,38 @@ final class SingBoxManager {
     }
 
     @objc private func systemDidWake() {
-        reconcileRunningInstances(reason: "wake")
-        DispatchQueue.main.async { SettingsStore.shared.scheduleSystemProxyGeoIPRefresh() }
+        // Delay slightly after macOS wake so Wi-Fi/routing tables settle, then recycle sing-box
+        // instances to flush stale upstream QUIC/TCP/TLS/DNS sockets.
+        scheduleNetworkReconcile(reason: "wake", delay: 0.6, forceFlushConnections: true)
     }
 
-    private func reconcileRunningInstances(reason: String) {
+    private func scheduleNetworkReconcile(
+        reason: String,
+        delay: TimeInterval = 1.0,
+        forceFlushConnections: Bool
+    ) {
+        pathMonitorQueue.async { [weak self] in
+            guard let self else { return }
+            self.networkReconcileWorkItem?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.reconcileRunningInstances(reason: reason, forceFlushConnections: forceFlushConnections)
+                DispatchQueue.main.async { SettingsStore.shared.scheduleSystemProxyGeoIPRefresh() }
+            }
+            self.networkReconcileWorkItem = work
+            self.pathMonitorQueue.asyncAfter(deadline: .now() + delay, execute: work)
+        }
+    }
+
+    private func reconcileRunningInstances(reason: String, forceFlushConnections: Bool = false) {
         spawnQueue.async { [weak self] in
             guard let self else { return }
+            // Retire idle background Space proxies first so wake/Wi-Fi transitions never mass-respawn
+            // dozens of unused sing-box daemons.
+            _ = self.reclaimIdleInstances(
+                minIdleSeconds: 60,
+                maxIdleKeep: self.maxIdleInstances
+            )
             self.lock.lock()
             let snapshot = self.instances
             let terminating = self.isTerminatingApp
@@ -229,7 +288,7 @@ final class SingBoxManager {
 
                 let isAlive = instance.process.isRunning && self.canConnectLoopback(port: instance.port)
                 let ifaceChanged = expectedIface != instance.physicalInterface
-                let needsRestart = !isAlive || ifaceChanged
+                let needsRestart = !isAlive || ifaceChanged || forceFlushConnections
                 if needsRestart {
                     if let newPort = self.ensureProxyPort(
                         for: spaceId,
@@ -280,6 +339,7 @@ final class SingBoxManager {
         bypassLocalNetworks: Bool? = nil,
         bypassRules: [String]? = nil
     ) -> Int? {
+        let now = CFAbsoluteTimeGetCurrent()
         lock.lock()
         let existing = instances[spaceId]
         let cachedIface = cachedPhysicalInterface
@@ -311,6 +371,7 @@ final class SingBoxManager {
            resolvedBypassRules == existing.bypassRules,
            resolvedCustomNodes == existing.customNodes
         {
+            touchInstance(for: spaceId, expectedGeneration: existing.generation, now: now)
             return existing.port
         }
 
@@ -326,8 +387,20 @@ final class SingBoxManager {
             guard existing.configFingerprint == expectedFingerprint else {
                 return nil
             }
+            // Config still matches (e.g. an unrelated proxy node was edited): refresh cached inputs
+            // so subsequent navigations take the O(1) fast path without re-serializing JSON.
+            lock.lock()
+            if var current = instances[spaceId], current.generation == existing.generation {
+                current.customNodes = resolvedCustomNodes
+                current.savedProxies = resolvedSavedProxies
+                current.lastUsedAt = now
+                instances[spaceId] = current
+            }
+            lock.unlock()
         } else if let savedProxies, existing.savedProxies != savedProxies {
             return nil
+        } else {
+            touchInstance(for: spaceId, expectedGeneration: existing.generation, now: now)
         }
 
         return existing.port
@@ -395,6 +468,9 @@ final class SingBoxManager {
             return nil
         }
 
+        spawnLock.lock()
+        defer { spawnLock.unlock() }
+
         cleanupOrphanedProcessesIfNeeded()
 
         let resolvedCustomNodes = customNodes ?? SettingsStore.shared.customProxyNodes
@@ -453,10 +529,15 @@ final class SingBoxManager {
                 bypassLocalNetworks: resolvedBypassLocal,
                 bypassRules: resolvedBypassRules
             )
+            lock.lock()
+            let generation = nextGeneration
+            nextGeneration += 1
+            lock.unlock()
+
             let configDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("lino-singbox", isDirectory: true)
             try FileManager.default.createDirectory(at: configDir, withIntermediateDirectories: true)
-            let configURL = configDir.appendingPathComponent("pid-\(getpid())-\(spaceId.uuidString).json")
+            let configURL = configDir.appendingPathComponent("pid-\(getpid())-\(spaceId.uuidString)-\(generation).json")
             tempConfigURL = configURL
             try configData.write(to: configURL, options: .atomic)
 
@@ -465,11 +546,6 @@ final class SingBoxManager {
             process.arguments = ["run", "-c", configURL.path]
             process.standardOutput = FileHandle.nullDevice
             process.standardError = stderrCapture.fileHandleForWriting
-
-            lock.lock()
-            let generation = nextGeneration
-            nextGeneration += 1
-            lock.unlock()
 
             process.terminationHandler = { [weak self] _ in
                 self?.handleUnexpectedTermination(spaceId: spaceId, generation: generation)
@@ -493,6 +569,7 @@ final class SingBoxManager {
                 return nil
             }
 
+            let spawnedAt = CFAbsoluteTimeGetCurrent()
             lock.lock()
             instances[spaceId] = RunningInstance(
                 generation: generation,
@@ -506,9 +583,21 @@ final class SingBoxManager {
                 bypassLocalNetworks: resolvedBypassLocal,
                 bypassRules: resolvedBypassRules,
                 physicalInterface: physicalIface,
-                stderrCapture: stderrCapture
+                stderrCapture: stderrCapture,
+                lastUsedAt: spawnedAt
             )
+            let shouldTrimIdle = instances.count > maxIdleInstances
             lock.unlock()
+
+            if shouldTrimIdle {
+                _ = reclaimIdleInstances(
+                    minIdleSeconds: Self.defaultIdleInstanceTTL,
+                    maxIdleKeep: maxIdleInstances,
+                    protectedSpaceIDs: [spaceId],
+                    respectSpawnGrace: true,
+                    now: spawnedAt
+                )
+            }
 
             if case .direct(let bypass) = binding {
                 if bypass && (physicalIface == nil || physicalIface?.isEmpty == true) {
@@ -619,18 +708,138 @@ final class SingBoxManager {
         return result == 0
     }
 
+    func touchInstance(
+        for spaceId: UUID,
+        expectedGeneration: UInt64? = nil,
+        now: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
+    ) {
+        lock.lock()
+        if var current = instances[spaceId],
+           expectedGeneration == nil || current.generation == expectedGeneration
+        {
+            current.lastUsedAt = now
+            instances[spaceId] = current
+        }
+        lock.unlock()
+    }
+
+    func hasRunningInstance(for spaceId: UUID) -> Bool {
+        lock.lock()
+        let running = instances[spaceId]?.process.isRunning == true
+        lock.unlock()
+        return running
+    }
+
+    var runningInstanceCount: Int {
+        lock.lock()
+        let count = instances.values.filter { $0.process.isRunning }.count
+        lock.unlock()
+        return count
+    }
+
+    /// Reclaims `sing-box` child processes for Spaces that have zero live `BrowserPage`s,
+    /// no active downloads or `GM_xmlhttpRequest` calls, are not visible/pinned in any window,
+    /// and either exceeded `minIdleSeconds` or exceed `maxIdleKeep` (oldest `lastUsedAt` first).
+    @discardableResult
+    func reclaimIdleInstances(
+        minIdleSeconds: TimeInterval = SingBoxManager.defaultIdleInstanceTTL,
+        maxIdleKeep: Int? = nil,
+        protectedSpaceIDs: Set<UUID>? = nil,
+        respectSpawnGrace: Bool = false,
+        now: CFAbsoluteTime = CFAbsoluteTimeGetCurrent()
+    ) -> [UUID] {
+        let resolvedMaxKeep = max(0, maxIdleKeep ?? maxIdleInstances)
+        var inUse = BrowserEngine.shared.spaceIDsWithActivePages()
+        inUse.formUnion(BrowserEngine.shared.protectedSpaceIDsSnapshot())
+        inUse.formUnion(UserscriptXHRService.shared.activeSpaceIDs())
+        if let protectedSpaceIDs {
+            inUse.formUnion(protectedSpaceIDs)
+        }
+
+        var evictedInstances: [(UUID, RunningInstance)] = []
+        lock.lock()
+        var survivingIdle: [(spaceId: UUID, lastUsedAt: CFAbsoluteTime)] = []
+        for (spaceId, instance) in instances {
+            guard !inUse.contains(spaceId) else { continue }
+            if !instance.process.isRunning || (now - instance.lastUsedAt >= minIdleSeconds) {
+                if let removed = instances.removeValue(forKey: spaceId) {
+                    restartHistory.removeValue(forKey: spaceId)
+                    evictedInstances.append((spaceId, removed))
+                }
+            } else {
+                survivingIdle.append((spaceId: spaceId, lastUsedAt: instance.lastUsedAt))
+            }
+        }
+
+        if survivingIdle.count > resolvedMaxKeep {
+            survivingIdle.sort { $0.lastUsedAt < $1.lastUsedAt }
+            var excessRemaining = survivingIdle.count - resolvedMaxKeep
+            for candidate in survivingIdle where excessRemaining > 0 {
+                if respectSpawnGrace, now - candidate.lastUsedAt < Self.spawnProtectionGraceSeconds {
+                    continue
+                }
+                if let removed = instances.removeValue(forKey: candidate.spaceId) {
+                    restartHistory.removeValue(forKey: candidate.spaceId)
+                    evictedInstances.append((candidate.spaceId, removed))
+                    excessRemaining -= 1
+                }
+            }
+        }
+        lock.unlock()
+
+        guard !evictedInstances.isEmpty else { return [] }
+        let evictedSpaceIDs = evictedInstances.map(\.0)
+        Self.terminateAndCleanupInstances(evictedInstances.map(\.1))
+        for spaceId in evictedSpaceIDs {
+            BrowserEngine.shared.notifyIdleProxyStopped(for: spaceId)
+        }
+        Task { @MainActor in
+            for spaceId in evictedSpaceIDs {
+                ProxyRuntimeStatusStore.shared.remove(for: spaceId)
+            }
+        }
+        return evictedSpaceIDs
+    }
+
+    private static func terminateAndCleanupInstances(_ victims: [RunningInstance]) {
+        guard !victims.isEmpty else { return }
+        for instance in victims {
+            instance.process.terminationHandler = nil
+            if instance.process.isRunning {
+                instance.process.terminate()
+            }
+        }
+        let finishCleanup = {
+            let deadline = CFAbsoluteTimeGetCurrent() + 0.25
+            while victims.contains(where: { $0.process.isRunning }) && CFAbsoluteTimeGetCurrent() < deadline {
+                usleep(10_000)
+            }
+            for instance in victims {
+                if instance.process.isRunning {
+                    let pid = instance.process.processIdentifier
+                    if pid > 0 {
+                        kill(pid, SIGKILL)
+                    }
+                }
+                instance.stderrCapture.close()
+                try? FileManager.default.removeItem(at: instance.configURL)
+            }
+        }
+        if Thread.isMainThread {
+            DispatchQueue.global(qos: .utility).async(execute: finishCleanup)
+        } else {
+            finishCleanup()
+        }
+    }
+
     func stopInstance(for spaceId: UUID) {
         lock.lock()
         let instance = instances.removeValue(forKey: spaceId)
+        restartHistory.removeValue(forKey: spaceId)
         lock.unlock()
 
         guard let instance else { return }
-        instance.process.terminationHandler = nil
-        if instance.process.isRunning {
-            instance.process.terminate()
-        }
-        instance.stderrCapture.close()
-        try? FileManager.default.removeItem(at: instance.configURL)
+        Self.terminateAndCleanupInstances([instance])
     }
 
     func stopAll() {

@@ -207,6 +207,35 @@ final class AgentSessionStore {
         ephemeralSpacesBySession[sessionID, default: []].insert(spaceID)
     }
 
+    /// Returns up to `maxCount` most-recently-active Agent-bound Space IDs touched within `windowSeconds`
+    /// so active Agent handshakes keep their Space profile/proxy warm without letting multi-hundred-Space
+    /// batch scripts pin every visited Space simultaneously.
+    func recentlyActiveSpaceIDs(
+        within windowSeconds: TimeInterval = AgentActivityTracker.protectionDuration,
+        maxCount: Int = AgentActivityTracker.maxLiveAgentWebViews,
+        now: Date = Date()
+    ) -> Set<UUID> {
+        let cap = max(1, maxCount)
+        let recent = sessions.values
+            .compactMap { session -> (UUID, Date)? in
+                guard let spaceID = session.spaceID,
+                      now.timeIntervalSince(session.lastActivityAt) <= windowSeconds
+                else {
+                    return nil
+                }
+                return (spaceID, session.lastActivityAt)
+            }
+            .sorted { $0.1 > $1.1 }
+        var result: Set<UUID> = []
+        for (spaceID, _) in recent {
+            result.insert(spaceID)
+            if result.count >= cap {
+                break
+            }
+        }
+        return result
+    }
+
     private func reclaimEmptyEphemeralSpaces(for sessionID: String) {
         guard let spaceIDs = ephemeralSpacesBySession.removeValue(forKey: sessionID),
               let tabManager = AgentBrowserHostRegistry.shared.tabManager
@@ -263,7 +292,7 @@ final class AgentSessionStore {
         }
 
         if let tabManager = AgentBrowserHostRegistry.shared.tabManager {
-            let liveTabIDs = Set(tabManager.fetchContainers().flatMap { $0.tabs.map(\.id) })
+            let liveTabIDs = Set(tabManager.containersForRead.flatMap { $0.tabs.map(\.id) })
             tabOwnerByTabID = tabOwnerByTabID.filter { liveTabIDs.contains($0.key) && sessions[$0.value] != nil }
             for session in sessions.values {
                 session.snapshots = session.snapshots.filter { key, _ in
@@ -283,7 +312,7 @@ final class AgentSessionStore {
 
     func syncActivityTracker() {
         let tabManager = AgentBrowserHostRegistry.shared.tabManager
-        let containers = tabManager?.fetchContainers() ?? []
+        let containers = tabManager?.containersForRead ?? []
         let snapshots = sessions.values.map { session in
             let container = session.spaceID.flatMap { id in containers.first(where: { $0.id == id }) }
             let tab = session.activeTabID.flatMap { tid in container?.tabs.first(where: { $0.id == tid }) }
@@ -324,7 +353,7 @@ final class AgentSessionStore {
 
     func listSpaces(tabManager: TabManager) -> [AgentSpaceSummary] {
         let activeID = tabManager.activeContainer?.id
-        return tabManager.fetchContainers().map { summarize($0, activeID: activeID) }
+        return tabManager.containersForRead.map { summarize($0, activeID: activeID) }
     }
 
     func summarize(_ container: TabContainer, activeID: UUID?) -> AgentSpaceSummary {
@@ -363,7 +392,7 @@ final class AgentSessionStore {
             return container
         }
 
-        let containers = tabManager.fetchContainers()
+        let containers = tabManager.containersForRead
         if let boundID = session.spaceID,
            let container = containers.first(where: { $0.id == boundID })
         {
@@ -390,7 +419,7 @@ final class AgentSessionStore {
 
     func findContainer(matching query: String, in tabManager: TabManager) throws -> TabContainer {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let containers = tabManager.fetchContainers()
+        let containers = tabManager.containersForRead
         if let uuid = UUID(uuidString: trimmed),
            let match = containers.first(where: { $0.id == uuid })
         {
